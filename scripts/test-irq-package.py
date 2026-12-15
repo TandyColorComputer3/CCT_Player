@@ -28,5 +28,10 @@ class PackageTests(unittest.TestCase):
   b=Path('build/cctgmc-standalone').read_bytes()
   self.assertLessEqual(len(b),8192)
   self.assertEqual([v[0] for v in modules(b)],['cctgmc','GMCStream','gmcs'])
+ def test_opl_standalone(self):
+  for path in ('cctopl-standalone','cctopl-trace'):
+   b=Path('build',path).read_bytes()
+   self.assertLessEqual(len(b),8192)
+   self.assertEqual([v[0] for v in modules(b)],['cctopl','OPLStream','opls'])
 
 if __name__=='__main__':unittest.main()

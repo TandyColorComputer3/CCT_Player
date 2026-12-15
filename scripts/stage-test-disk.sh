@@ -16,19 +16,10 @@ esac
 case "$(basename "$img" | tr '[:upper:]' '[:lower:]')" in
   63emu.dsk) echo "Refusing to reformat the EOU boot helper: $img" >&2; exit 1 ;;
 esac
-tool="${TOOLSHED_OS9:-/Users/magneto-optimus/Documents/Coding/toolshed-2.2/build/unix/os9/os9}"
+source "$root/scripts/toolshed.sh"
 if command -v lsof >/dev/null 2>&1 && lsof -t -- "$img" >/dev/null 2>&1; then
   echo "Test disk is already open: $img" >&2
   echo "Close MAME before recreating the staged disk." >&2
-  exit 1
-fi
-if [[ "$tool" == */* ]]; then
-  if [[ ! -f "$tool" || ! -x "$tool" ]]; then
-    echo "Missing or non-executable ToolShed os9: $tool" >&2
-    exit 1
-  fi
-elif ! command -v "$tool" >/dev/null 2>&1; then
-  echo "Missing ToolShed os9: $tool" >&2
   exit 1
 fi
 binary="$root/build/cctplay"

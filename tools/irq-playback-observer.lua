@@ -54,12 +54,32 @@ return function(commands,array,encode)
   return t
  end
  commands.irq_inspect=inspect
+ commands.irq_speed=function(p) m.video.throttled=not p.fast;return {throttled=m.video.throttled} end
+ commands.irq_capture_wait=function(p)
+  assert(not active and p.opl and p.duration>0 and p.duration<=300)
+  local thread=coroutine.create(function()
+   local deadline=m.time:as_double()+45
+   while m.time:as_double()<deadline do
+    local found=pcall(inspect,p)
+    if found then commands.irq_capture(p);return end
+    emu.wait(0.05)
+   end
+  end)
+  local ok,err=coroutine.resume(thread);assert(ok,err)
+  return {waiting=true}
+ end
  commands.irq_capture=function(p)
   assert(not active);assert(p.duration>0 and p.duration<=300)
   assert(p.path:match('^emulator/images/reliability/logs/[%w_-]+%.json$'))
   local initial=inspect(p);local base=initial.base;local events={};local taps={};local drops=0;local start=m.time:as_double();local inside=nil;local append=nil
   local function emit(kind,e) e=e or {};e.kind=kind;e.seconds=m.time:as_double();if #events<250000 then events[#events+1]=e else drops=drops+1 end end
-  local function state(u) return {u=u,ticks=sw(u+p.ticks),state=sb(u+p.state),count=sw(u+p.count),head=sb(u+p.count+2),tail=sb(u+p.count+3),budgets=sw(u+p.budgets),underruns=sw(u+p.unders),owner=sw(u+p.owner)} end
+  local function state(u)
+   local head=sb(u+p.count+2);local count=sw(u+p.count)
+   local out={u=u,ticks=sw(u+p.ticks),state=sb(u+p.state),count=count,head=head,tail=sb(u+p.count+3),budgets=sw(u+p.budgets),underruns=sw(u+p.unders),owner=sw(u+p.owner)}
+   if p.queue and count>0 then out.head_deadline=sw(u+p.queue+4*head) end
+   if p.last then out.last_deadline=sw(u+p.last) end
+   return out
+  end
   -- A host status query may land inside a transient kernel MMU mapping.
   -- Treat unavailable tables as an unknown sample, never a freed queue.
   -- Initial/final inspections still require validated tables.
@@ -89,12 +109,28 @@ return function(commands,array,encode)
    hook(p.locked,function() emit('append-locked') end)
    for _,off in ipairs({p.unlock,p.unlockbusy,p.unlockinvalid}) do hook(off,function() emit('append-unlock') end) end
   end
+  if p.opl then
+   assert(p.writeopl and p.activebank)
+   hook(p.writeopl,function()
+    local u=cpu.state.U.value
+    emit('opl-write',{bank=sb(u+p.activebank),reg=cpu.state.A.value,value=cpu.state.B.value,in_handler=inside~=nil})
+    if inside and not first_write then first_write=m.time:as_double() end
+   end)
+   -- Production build: observe bus transactions even without an emulated
+   -- Mega Mini. Trace-only builds return before these addresses are touched.
+   taps[#taps+1]=mem:install_write_tap(0xff50,0xff53,'irq-probe-opl-port',function(a,d)
+    emit('opl-port',{address=a,data=d,in_handler=inside~=nil})
+   end)
+   taps[#taps+1]=mem:install_read_tap(0xff54,0xff54,'irq-probe-opl-reset',function(a,d)
+    emit('opl-reset',{address=a,in_handler=inside~=nil})
+   end)
+  end
   if p.gmc then
    taps[#taps+1]=mem:install_write_tap(0xff41,0xff41,'irq-probe-gmc',function(a,d)
     if inside and not first_write then first_write=m.time:as_double() end
     emit('gmc-write',{address=a,data=d,in_handler=inside~=nil,task=regs:read(1)&1})
    end)
-  else
+  elseif not p.opl then
    taps[#taps+1]=mem:install_read_tap(0xff5d,0xff5d,'irq-control-read',function(a,d) emit('control-read',{data=d}) end)
    taps[#taps+1]=mem:install_write_tap(0xff5d,0xff5d,'irq-control-write',function(a,d) emit('control-write',{data=d}) end)
    taps[#taps+1]=mem:install_write_tap(0xff5e,0xff5f,'irq-probe-psg',function(a,d) if inside and a==0xff5f and not first_write then first_write=m.time:as_double() end;emit('psg-write',{address=a,data=d,in_handler=inside~=nil,task=regs:read(1)&1}) end)
@@ -104,7 +140,10 @@ return function(commands,array,encode)
   local thread=coroutine.create(function()
    if not emu.wait(p.duration) then emit('discontinuity') end
    for _,t in ipairs(taps) do t:remove() end
-   local f=assert(io.open(p.path,'w'));f:write(encode({start=start,finish=m.time:as_double(),initial=initial,final=inspect(p),config=p,events=array(events),droppedEvents=drops}));f:close()
+   -- A clean final I$Close may unmap an unlinked driver before the capture
+   -- timer ends. Empty IRQ/VIRQ tables remain observable in that case.
+   local found,final=pcall(inspect,p);if not found then final=tables();final.unmapped=true end
+   local f=assert(io.open(p.path,'w'));f:write(encode({start=start,finish=m.time:as_double(),initial=initial,final=final,config=p,events=array(events),droppedEvents=drops}));f:close()
    active=false;m.video.throttled=true
   end)
   local ok,err=coroutine.resume(thread);assert(ok,err);return {started=true,base=base}

@@ -1,0 +1,28 @@
+{
+  "exclude": [
+    ".codegraph/",
+    "build/",
+    "**/build/**",
+    "emulator/",
+    "cfg/",
+    "nvram/",
+    "snap/",
+    "**/node_modules/**",
+    "**/__pycache__/**",
+    "**/*.[dD][sS][kK]",
+    "**/*.[vV][hH][dD]",
+    "**/*.[rR][oO][mM]",
+    "**/*.img",
+    "**/*.iso",
+    "**/*.zip",
+    "**/*.vgm",
+    "**/*.vgz",
+    "**/*.cct",
+    "**/*.wav",
+    "**/*.lst",
+    "**/*.map",
+    "**/*.sym",
+    "**/*.inc",
+    "**/*.o"
+  ]
+}

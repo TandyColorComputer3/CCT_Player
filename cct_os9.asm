@@ -79,6 +79,9 @@ blockCounter      RMB   1
 vgmChipType       RMB   1
 vgmClockCounter 	RMB 	1
 psgClock	  	RMB  	1
+        ifdef OPL_IRQ
+oplKind           RMB   1       ; 0/1=bank, FE=wait marker, FF=end marker
+        endc
 
 songFilePath      RMB   1
 playlistFilePath  RMB   1
@@ -92,6 +95,9 @@ tempPath  		RMB 	1
 u32Value          RMB   4
 u16Value          RMB   2
 u8Value           RMB   1
+        ifdef OPL_DIAG
+diagRamStage      RMB   1       ; user context: 1-4 allocation stage on error
+        endc
 strNumeric        RMB   16
 
 strCCTdeviceName  RMB   17
@@ -199,10 +205,38 @@ moduleName              FCS   "cctcycle"
 moduleName              FCS   "cctpark"
         else
         ifdef IRQ_STREAM
+        ifdef OPL_IRQ
+        ifdef OPL_DIAG
+        ifdef OPL_OPEN_PROBE
+        ifdef OPL_TINY_PROBE
+        ifdef OPL_PROBE_6
+moduleName              FCS   "cctop6"
+        else
+        ifdef OPL_PROBE_5
+moduleName              FCS   "cctop5"
+        else
+        ifdef OPL_PROBE_4
+moduleName              FCS   "cctop4"
+        else
+moduleName              FCS   "cctotny"
+        endc
+        endc
+        endc
+        else
+moduleName              FCS   "cctoprb"
+        endc
+        else
+moduleName              FCS   "cctodbg"
+        endc
+        else
+moduleName              FCS   "cctopl"
+        endc
+        else
         ifdef GMC_IRQ
 moduleName              FCS   "cctgmc"
         else
 moduleName              FCS   "cctirq"
+        endc
         endc
         else
 moduleName              FCS 	"cctplaymt"
@@ -225,20 +259,58 @@ strThanksMsg            FCN   "\r\nSpecial thanks to Ed Snider, L. Curtis Boyle,
         endc
 ; Error messages 
         ifdef IRQ_STREAM
+        ifdef OPL_IRQ
+strIRQError FCN "cctopl: driver error.\r\n"
+        else
         ifdef GMC_IRQ
 strIRQError FCN "cctgmc: queue or driver operation failed; OS-9 error returned.\r\n"
         else
 strIRQError FCN "cctirq: queue or driver operation failed; OS-9 error returned.\r\n"
         endc
         endc
+        endc
+        ifdef OPL_IRQ
+; I$Open may report a device or media failure, including E$NotRdy (246).
+; Keep this text general; the returned OS-9 status gives the exact cause.
+strErrorFile            FCN   "Cannot open file or device.\r\n"
+        else
 strErrorFile            FCN 	"Error: File not found. Exiting.\r\n"
+        endc
+        ifdef OPL_DIAG
+        ifdef OPL_OPEN_PROBE
+        ifdef OPL_TINY_PROBE
+        ifdef OPL_PROBE_6
+strErrorRam             FCN   "\r\ncctop6 resource stage "
+        else
+        ifdef OPL_PROBE_5
+strErrorRam             FCN   "\r\ncctop5 resource stage "
+        else
+        ifdef OPL_PROBE_4
+strErrorRam             FCN   "\r\ncctop4 resource stage "
+        else
+strErrorRam             FCN   "\r\ncctotny resource stage "
+        endc
+        endc
+        endc
+        else
+strErrorRam             FCN   "\r\ncctoprb resource stage "
+        endc
+        else
+strErrorRam             FCN   "\r\ncctodbg resource stage "
+        endc
+        else
 strErrorRam             FCN   "\r\nError: Not enough free RAM for that file. Aborted.\r\n"
+        endc
 strErrorRead            FCN   "\r\nError accessing the file. Aborted.\r\n"
         ifdef IRQ_STREAM
+        ifdef OPL_IRQ
+strErrorParams FCN "cctopl: invalid parameter.\r\n"
+        else
         ifdef GMC_IRQ
 strErrorParams FCN "Error: Invalid parameter. Type cctgmc for usage.\r\n"
         else
 strErrorParams FCN "Error: Invalid parameter. Type cctirq for usage.\r\n"
+        endc
         endc
         else
         ifdef EXPERIMENTAL_PSG
@@ -248,12 +320,40 @@ strErrorParams          FCN   "Error: Invalid parameter. Type \x22cctplay\x22 fo
         endc
         endc
 strErrorSuddenEnd       FCN   "\r\nError: Song data ended unexpectedly. Incomplete file? Exiting.\r\n"
+        ifdef OPL_DIAG
+        ifdef OPL_OPEN_PROBE
+        ifdef OPL_TINY_PROBE
+        ifdef OPL_PROBE_6
+strErrorUnknown         FCN   "\r\ncctop6: unknown error.\r\n"
+        else
+        ifdef OPL_PROBE_5
+strErrorUnknown         FCN   "\r\ncctop5: unknown error.\r\n"
+        else
+        ifdef OPL_PROBE_4
+strErrorUnknown         FCN   "\r\ncctop4: unknown error.\r\n"
+        else
+strErrorUnknown         FCN   "\r\ncctotny: unknown error.\r\n"
+        endc
+        endc
+        endc
+        else
+strErrorUnknown         FCN   "\r\ncctoprb: unknown error.\r\n"
+        endc
+        else
+strErrorUnknown         FCN   "\r\ncctodbg: unknown error.\r\n"
+        endc
+        else
 strErrorUnknown         FCN   "\r\nError: Something weird has happened, probably a bug. Sorry about that. Aborting.\r\n"
+        endc
         ifdef IRQ_STREAM
+        ifdef OPL_IRQ
+strErrorNoFilename FCN "cctopl: filename required.\r\n"
+        else
         ifdef GMC_IRQ
 strErrorNoFilename FCN "Error: No filename specified. Type cctgmc for usage.\r\n"
         else
 strErrorNoFilename FCN "Error: No filename specified. Type cctirq for usage.\r\n"
+        endc
         endc
         else
         ifdef EXPERIMENTAL_PSG
@@ -263,10 +363,14 @@ strErrorNoFilename      FCN   "Error: No filename specified. Type \x22cctplay\x2
         endc
         endc
 strErrorFileInvalid     FCN   "Error: Unrecognized file format. File must be a VGM, CCT, or M3U playlist.\r\n"
+        ifdef OPL_IRQ
+strErrorVGMchips FCN "cctopl: unsupported chip.\r\n"
+        else
         ifdef GMC_IRQ
 strErrorVGMchips        FCN   "Error: Unsupported chip or format for cctgmc.\r\n"
         else
 strErrorVGMchips        FCN   "Error: This VGM file requires an unsupported sound chip. Skipped.\r\n"
+        endc
         endc
 strErrorOPLmissing      FCN   "\r\n\nError: OPL sound chip could not be detected. Do you have a MEGA-mini MPI?\r\nAborted.\r\n"
 strErrorPlaylistFull 	FCN 	"Error: Playlist is too large. It must be under 1 KB in size. Aborted.\r\n"
@@ -375,6 +479,11 @@ strTraceGD3OK           FCN   " gd3"
 
         ifdef EXPERIMENTAL_PSG
         ifdef IRQ_STREAM
+        ifdef OPL_IRQ
+strUsageMsg FCC "Mega Mini OPL IRQ; stereo jack.\r\n"
+           FCC "cctopl [-l n] <file> &\r\n"
+           FCC "Stop: cctstop PID.\r\n"
+        else
         ifdef GMC_IRQ
 strUsageMsg FCC "Experimental GMC IRQ player (MPI slot 1).\r\n"
            FCC "Syntax: cctgmc [-gmc <slot>] [-l <0-9 | F>] <file.vgm|list.m3u> &\r\n"
@@ -383,6 +492,7 @@ strUsageMsg FCC "Experimental GMC IRQ player (MPI slot 1).\r\n"
 strUsageMsg FCC "Experimental CoCoPSG IRQ player (MPI slot 2).\r\n"
            FCC "Syntax: cctirq [-l <0-9 | F>] <file.vgm|file.cct|list.m3u> &\r\n"
            FCC "Stop: cctstop <process-id>. Default VGM extra loops: 1.\r\n"
+        endc
         endc
         else
 strUsageMsg             FCC   "Syntax: cctplaymt [-i] [-psg <slot>] [-l <0-9 | 'f'>] <filename>\r\n\n"
@@ -406,11 +516,15 @@ strUsageMsg             FCC   "Syntax: cctplay [-i] [-psg <slot>] [-gmc <slot>] 
 strUsageMsgSz 		EQU 	*-strUsageMsg
 
         ifdef IRQ_STREAM
+        ifdef OPL_IRQ
+strFileTypeInfo FCC "OPL2/3 VGM/CCT/M3U.\r\n"
+        else
         ifdef GMC_IRQ
 strFileTypeInfo FCC "Experimental: SN76489 VGM on GMC; 4 MHz hardware clock.\r\n"
         else
 strFileTypeInfo FCC "Experimental: single CoCoPSG, slot 2; VGM/CCT/M3U.\r\n"
                FCC "PSG clock is 1 or 2 MHz. Other source clocks alter pitch.\r\n"
+        endc
         endc
         else
 strFileTypeInfo  		FCB 	$0C
@@ -520,6 +634,26 @@ START_EXEC
       sty   <vgmBlockMapPtr
         endc
       stx  	<cmdlinePtr 
+
+        ifdef OPL_PRIORITY_DIAG
+      ; Research-only user process: raise only this producer's priority to
+      ; the explicit diagnostic value. F$ID returns PID in A; F$SPrior takes
+      ; A=PID,B=priority. Preserve the command tail and data base. On either
+      ; failure, exit with B unchanged before opening paths or owning RAM.
+      ; This policy is not enabled in any normal build and requires fairness
+      ; and lifecycle testing before it could be considered for promotion.
+      pshs  X,Y,U
+      os9   F$ID
+      bcs   OPL_DIAG_PRIORITY_EXIT
+      ldb   #160
+      os9   F$SPrior
+      bcc   OPL_DIAG_PRIORITY_OK
+OPL_DIAG_PRIORITY_EXIT
+      puls  X,Y,U
+      os9   F$Exit
+OPL_DIAG_PRIORITY_OK
+      puls  X,Y,U
+        endc
 
       ; save state of PIA (coco sound output)
       lda   >$FF23
@@ -1020,6 +1154,15 @@ VGM_LOADER_CHIP_NOT_AY8910_VARIANT
       lbsr  CHECK_FOR_32BIT_ZERO
       beq   VGM_LOADER_CHIP_NOT_YM3812    ; if not an OPL2 file
       ; if here, it's an OPL2 data format 
+        ifdef OPL_IRQ
+      ; A second OPL clock would require another chip/timeline.
+      leax vgmDataBuffer+$5C,U
+      lbsr CHECK_FOR_32BIT_ZERO
+      lbne VGM_UNSUPPORTED_CHIPS
+      lda vgmDataBuffer+$53,U
+      bita #$40             ; VGM dual-chip flag
+      lbne VGM_UNSUPPORTED_CHIPS
+        endc
 	leax  strChipType,PCR 
 	lbsr 	PRINT_STR_OS9
 	leax  strOPL2,PCR 
@@ -1032,6 +1175,11 @@ VGM_LOADER_CHIP_NOT_YM3812
       lbsr  CHECK_FOR_32BIT_ZERO
       beq   VGM_LOADER_CHIP_NOT_YMF262
       ; if here, it's OPL3 data format
+        ifdef OPL_IRQ
+      lda vgmDataBuffer+$5F,U
+      bita #$40
+      lbne VGM_UNSUPPORTED_CHIPS
+        endc
 	leax  strChipType,PCR 
 	lbsr 	PRINT_STR_OS9
 	leax  strOPL3,PCR 
@@ -1044,8 +1192,10 @@ VGM_LOADER_CHIP_NOT_YMF262
 
 VGM_LOADER_CHIP_CHECK_MMMPI
       ; before we continue, make sure MMMPI and OPL chip are actually present 
+        ifndef OPL_IRQ
       ldb  	<oplDetectFlag
       lbeq 	VGM_OPL_NOT_PRESENT
+        endc
       ; if here, there IS an MMMPI present. tell user the output device we are using 
 	leax  strOutputDevice,PCR 
 	lbsr  PRINT_STR_OS9
@@ -1191,6 +1341,12 @@ VGM_LOADER_GET_BLOCKS
       ; authorize the matching F$ClrBlk cleanup below.
       clr   <reservedMMUflag
         endc
+        ifdef LEGACY_LOADER_FIX
+      ; User process, before F$MapBlk: no $E000 mapping is owned yet.
+      ; Process data may contain arbitrary bytes; never clear an unowned map.
+      ; Clobbers CC only; no OS call or interrupt masking.
+      clr   <reservedMMUflag
+        endc
       leax  vgmBlockMap,U
       stx   <vgmBlockMapPtr
 VGM_LOADER_NEXT_BLOCK 
@@ -1207,6 +1363,10 @@ VGM_LOADER_NEXT_BLOCK
 
       ldx   <vgmBlockMapPtr
       ldb   #1          ; request 1 8k block 
+        ifdef OPL_DIAG
+      lda   #1          ; full VGM block allocation
+      sta   diagRamStage,U
+        endc
         ifdef IRQ_STREAM
       lbsr  PSG_OWN_ALLOC
         else
@@ -1252,6 +1412,9 @@ VGM_LOADER_NOT_E000
         ifdef EXPERIMENTAL_PSG
       pshs  U
         endc
+        ifdef LEGACY_LOADER_FIX
+      pshs  U                 ; retain this F$MapBlk address across I$Read
+        endc
       tfr   U,X
       ; read an 8k block in to the newly mapped block 
       lda   <songFilePath 
@@ -1260,6 +1423,10 @@ VGM_LOADER_NOT_E000
         ifdef EXPERIMENTAL_PSG
       pshs  CC
       puls  CC,U
+        endc
+        ifdef LEGACY_LOADER_FIX
+      pshs  CC                ; preserve I$Read carry and B error status
+      puls  CC,U              ; restore the mapped base even on read error
         endc
       lbcs  READ_ERROR_EXIT
       lbrn  VGM_LOADER_NEXT_BLOCK   ; wait 5 cycles 
@@ -1300,6 +1467,10 @@ VGM_LOADER_LAST_BLOCK
       ; allocate, save, and deallocate last block 
       ldx   <vgmBlockMapPtr
       ldb   #1          ; request 1 8k block 
+        ifdef OPL_DIAG
+      lda   #2          ; final VGM block allocation
+      sta   diagRamStage,U
+        endc
         ifdef IRQ_STREAM
       lbsr  PSG_OWN_ALLOC
         else
@@ -1346,12 +1517,19 @@ VGM_LOADER_LAST_BLOCK
         ifdef EXPERIMENTAL_PSG
       pshs  U
         endc
+        ifdef LEGACY_LOADER_FIX
+      pshs  U                 ; retain this F$MapBlk address across I$Read
+        endc
       tfr   U,X 
       lda   <songFilePath 
       os9   I$Read
         ifdef EXPERIMENTAL_PSG
       pshs  CC
       puls  CC,U
+        endc
+        ifdef LEGACY_LOADER_FIX
+      pshs  CC                ; preserve I$Read carry and B error status
+      puls  CC,U              ; restore the mapped base even on read error
         endc
       lbcs  READ_ERROR_EXIT
         ifdef LOADER_TRACE
@@ -1481,6 +1659,12 @@ CCT_LOADER
       ; Ordinary user context, no OS call or interrupt mask; clobbers CC.
       clr   vgmLoopCount,U
 	endc
+        ifdef LEGACY_LOADER_FIX
+      ; CCT has no VGM loop offset. In user context, clear the per-track
+      ; count so $66 stops without following stale VGM loop pointers.
+      ; Clobbers CC only; no OS call or interrupt masking.
+      clr   vgmLoopCount,U
+        endc
 	; point to header area to extract device settings and file info
       leax  vgmDataBuffer,U
       ; byte 34 is chip type - $01=OPL3, $02=OPL2, $03=YM2149/AY
@@ -1587,6 +1771,11 @@ CCT_LOADER_AUTHOR_NAME_DONE
         ifdef EXPERIMENTAL_PSG
       clr   <reservedMMUflag
         endc
+        ifdef LEGACY_LOADER_FIX
+      ; User process: this CCT load owns no $E000 reservation yet.
+      ; Clobbers CC only; no OS call or interrupt masking.
+      clr   <reservedMMUflag
+        endc
       ldb   <vgmBlockCount
       stb   <blockCounter
       leax  vgmBlockMap,U
@@ -1599,6 +1788,10 @@ CCT_LOADER_REQUEST_NEXT_BLOCK
         endc
       ldx   <vgmBlockMapPtr
       ldb   #1          ; request 1 8k block 
+        ifdef OPL_DIAG
+      lda   #3          ; CCT block allocation
+      sta   diagRamStage,U
+        endc
         ifdef IRQ_STREAM
       lbsr  PSG_OWN_ALLOC
         else
@@ -1639,6 +1832,9 @@ CCT_LOADER_NOT_E000
       lbne  PSG_ABORT_LOAD_SAFE
       pshs  U                 ; retain F$MapBlk result across I$Read
         endc
+        ifdef LEGACY_LOADER_FIX
+      pshs  U                 ; retain this F$MapBlk address across I$Read
+        endc
 	tfr   U,X 
       ; read an 8k block in to the newly mapped block 
       lda   <songFilePath 
@@ -1647,6 +1843,10 @@ CCT_LOADER_NOT_E000
         ifdef EXPERIMENTAL_PSG
       pshs  CC
       puls  CC,U              ; restore map base and preserve read status
+        endc
+        ifdef LEGACY_LOADER_FIX
+      pshs  CC                ; preserve I$Read carry and B error status
+      puls  CC,U              ; restore the mapped base even on read error
         endc
       lbcs  READ_ERROR_EXIT
       ; now unmap the block from user space 
@@ -1731,6 +1931,13 @@ PLAY_VGM_DATA
       ; Keep the experiment CoCoPSG-only. Other backends remain compiled for
       ; the baseline build but cannot be reached from this module.
       lda   <vgmChipType
+        ifdef OPL_IRQ
+      cmpa  #1
+      lbeq  PLAY_CHIP_YM2149
+      cmpa  #2
+      lbeq  PLAY_CHIP_YM2149
+      lbra  VGM_UNSUPPORTED_CHIPS
+        endc
       cmpa  #'P'
         ifdef GMC_IRQ
       lbeq  VGM_UNSUPPORTED_CHIPS
@@ -2157,6 +2364,12 @@ PLAY_CHIP_YM2149_CCT
       sta psgActiveFlag,U
       bra PSG_INIT_CONTINUE
         else
+        ifdef OPL_IRQ
+      ; OPL hardware belongs to the driver; no PIA or routing change.
+      lda #1
+      sta psgActiveFlag,U
+      bra PSG_INIT_CONTINUE
+        else
       ; User context: save the current MPI selection and briefly select the
       ; PSG to snapshot and set its control register. IRQ/FIRQ are masked only
       ; across the bounded hardware transaction (under 100 HD6309 cycles);
@@ -2194,6 +2407,7 @@ PSG_INIT_ABORT_BEFORE
       puls  CC,B               ; no hardware was touched; restore incoming CC
       lbra  EXIT_DEALLOCATE_RAM
         endc
+        endc
 PSG_INIT_CONTINUE
         ifdef CLOCK_SCHEDULER
         ifndef IRQ_STREAM
@@ -2204,6 +2418,10 @@ PSG_INIT_CONTINUE
       clr   psgCommandDebt,U
       clr   psgCommandDebt+1,U
       clr   psgWaitFraction,U
+        ifdef OPL_DIAG
+      lda   #4          ; reserve the playback map slot
+      sta   diagRamStage,U
+        endc
       lbsr  VGM_PSG_RESERVE_MAP_SLOT
       lbcs  RAM_ERROR_EXIT
       tst   <abortFlag         ; honor a stop delivered during allocation/mapping
@@ -2285,6 +2503,16 @@ VGM_YM2149_NEXT_COMMAND
         endc
 VGM_YM2149_NEXT_COMMAND_SKIP
       lda   ,Y+                     	; 6/5 cycles 
+        ifdef OPL_IRQ
+      cmpa  #$5a           ; YM3812 port 0
+      beq   VGM_YM2149_CMD_CHIP
+      cmpa  #$5e           ; YMF262 port 0
+      beq   VGM_YM2149_CMD_CHIP
+      cmpa  #$5f           ; YMF262 port 1
+      beq   VGM_YM2149_CMD_CHIP
+      cmpa  #$aa           ; CCT bank 1 command
+      beq   VGM_YM2149_CMD_CHIP
+        else
         ifdef GMC_IRQ
       ; $4f is a stereo-control command in VGM. GMC is mono, but its
       ; operand must be consumed so a data byte resembling $50 is harmless.
@@ -2298,6 +2526,7 @@ GMC_NOT_STEREO
       cmpa  #$50
         else
       cmpa  #$A0
+        endc
         endc
       beq   VGM_YM2149_CMD_CHIP 		; 3 cycles
       cmpa  #$61                    	; 2 cycles
@@ -2316,6 +2545,35 @@ GMC_NOT_STEREO
 
         ifdef EXPERIMENTAL_PSG
 VGM_YM2149_CMD_CHIP
+        ifdef OPL_IRQ
+      ; The command byte selects bank: $AA/$5F -> bank 1, $5A/$5E -> 0.
+      ; Preserve every register/value pair and repeated key-on/rhythm writes.
+      lda -1,Y
+      clr oplKind,U
+      cmpa #$5f
+      beq OPL_MARK_BANK_ONE
+      cmpa #$aa
+      bne OPL_BANK_MARKED
+OPL_MARK_BANK_ONE
+      inc oplKind,U
+OPL_BANK_MARKED
+      lbsr VGM_PSG_ENSURE_BYTE
+      lbcs UNEXPECTED_END_ERROR_EXIT
+      lda ,Y+
+      pshs a
+      lbsr VGM_PSG_ENSURE_BYTE
+      lbcs OPL_TRUNC_PAIR
+      ldb ,Y+
+      puls a
+      lbsr VGM_PSG_WRITE_REG
+      lbcs VGM_YM2149_WAIT_ABORTED
+      lbsr PSG_CLOCK_BUDGET
+      lbcs VGM_YM2149_WAIT_ABORTED
+      lbra VGM_YM2149_NEXT_COMMAND
+OPL_TRUNC_PAIR
+      leas 1,s
+      lbra UNEXPECTED_END_ERROR_EXIT
+        else
         ifdef GMC_IRQ
       ; One raw SN76489 byte per $50; never merge latch/data or repeats.
       lbsr  VGM_PSG_ENSURE_BYTE
@@ -2356,6 +2614,7 @@ VGM_PSG_STORE_DEBT
       std   psgCommandDebt,U
         endc
       lbra  VGM_YM2149_NEXT_COMMAND
+        endc
         endc
         else
 VGM_YM2149_CMD_CHIP
@@ -2564,6 +2823,10 @@ VGM_PSG_RESERVE_MAP_SLOT
       os9   F$AllRAM
         endc
       bcs   VGM_PSG_RESERVE_MAP_ERROR
+        ifdef OPL_DIAG
+      lda   #4          ; allocation succeeded; map reservation is next
+      sta   diagRamStage,U
+        endc
       ldu   <uRegImage
       stb   psgGuardBlock,U
       lda   #1
@@ -3004,6 +3267,21 @@ RAM_ERROR_EXIT
         endc
       leax  strErrorRam,PCR
       lbsr  PRINT_STR_OS9
+        ifdef OPL_DIAG
+      ; Foreground diagnostic only: append one ASCII stage digit and CR/LF
+      ; to stderr. U is process data; clockError already owns OS-9 status.
+      ldu   <uRegImage
+      lda   diagRamStage,U
+      adda  #'0'
+      sta   strNumeric,U
+      ldd   #$0D0A
+      std   strNumeric+1,U
+      lda   #2
+      leax  strNumeric,U
+      ldy   #3
+      os9   I$Write
+      ldu   <uRegImage
+        endc
         ifdef EXPERIMENTAL_PSG
       tst   psgActiveFlag,U
         ifdef IRQ_STREAM
@@ -3069,6 +3347,10 @@ VGM_YM2149_END
         ifdef GMC_IRQ
       clr   psgActiveFlag,U
       lbra  PLAY_DONE_RESTORE_PIA
+        endc
+        ifdef OPL_IRQ
+      clr   psgActiveFlag,U
+      lbra  EXIT_DEALLOCATE_RAM
         endc
 
         ifdef EXPERIMENTAL_PSG

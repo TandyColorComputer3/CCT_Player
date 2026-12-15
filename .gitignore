@@ -1,4 +1,12 @@
 # Generated cross-compiler artifacts
+/.codegraph/
+/.private-checkpoint-*/
+/cfg/
+/nvram/
+/snap/
+/cctplayer16.zip
+__pycache__/
+*.pyc
 /build/
 *.lst
 *.map

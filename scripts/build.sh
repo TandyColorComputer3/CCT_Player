@@ -15,6 +15,9 @@ if [ -f cctplay ] && ! cmp -s cctplay build/cctplay; then
   echo "Baseline rebuild differs from the original cctplay binary." >&2
   exit 1
 fi
+"$assembler" --6309 --format=os9 --includedir="$root" --define=LEGACY_LOADER_FIX \
+  --list=build/cctlegacy.lst --symbols -o build/cctlegacy cct_os9.asm
+echo "Built original player with EOU loader correction: $root/build/cctlegacy"
 "$assembler" --6309 --format=os9 --define=EXPERIMENTAL_PSG --includedir="$root" \
   -o build/cctplaymt-relative cct_os9.asm
 "$assembler" --6309 --format=os9 --define=EXPERIMENTAL_PSG --define=CYCLE_BASELINE \
@@ -63,17 +66,9 @@ echo "Built OS-9 clock-rate probe $root/build/tpsprobe"
   --list=build/sigprb.lst --symbols -o build/sigprb tools/signal-sleepprobe.asm
 echo "Built OS-9 sleep timing probes"
 python3 scripts/make-synthetic-psg-vgm.py build/synthetic-psg.vgm
-tool="${TOOLSHED_OS9:-/Users/magneto-optimus/Documents/Coding/toolshed-2.2/build/unix/os9/os9}"
-if [[ "$tool" == */* ]]; then
-  if [[ ! -f "$tool" || ! -x "$tool" ]]; then
-    echo "ToolShed os9 not found or not executable: $tool" >&2
-    exit 1
-  fi
-elif ! command -v "$tool" >/dev/null 2>&1; then
-  echo "ToolShed os9 not found: $tool" >&2
-  exit 1
-fi
+source "scripts/toolshed.sh"
 "$tool" ident build/cctplay
+"$tool" ident build/cctlegacy
 "$tool" ident build/cctplaymt
 "$tool" ident build/cctpark
 "$tool" ident build/ccttiming

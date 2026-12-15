@@ -1,6 +1,16 @@
 # CCT_Player EOU development & test workflow
 
+Audio architecture and current release gates are documented in
+[AUDIO-ARCHITECTURE.md](AUDIO-ARCHITECTURE.md); the ongoing GShell underrun
+and queue experiments are in [OPL-SCHEDULER-DIAGNOSTICS.md](OPL-SCHEDULER-DIAGNOSTICS.md).
+
 ## Opt-in IRQ streaming experiment
+
+The experimental Mega Mini OPL2/OPL3 build is `build/cctopl-standalone`.
+It automatically loads `/opls`; the [parity fixture](OPL-PARITY-SONG.md) was heard on hardware.
+Full routing and pitch verification remain pending. See [OPL3-IRQ-INTEGRATION.md](OPL3-IRQ-INTEGRATION.md) for the
+MAME bus/queue evidence, private hardware test disk, Shell commands and
+release gate. Do not substitute it for the validated PSG/GMC players.
 
 The same build also produces `build/cctgmc-standalone` for SN76489 VGM files
 on a Game Master Cartridge in MPI slot 1. Install it as `cctgmc` and see
@@ -17,11 +27,11 @@ sixteen-record IRQ budget, real VGM/CCT/M3U results, resource ownership, stop
 validation and remaining floppy/sub-tick limitations. Keep it experimental;
 physical CoCoSDC/Mega Mini MPI validation is still pending.
 
-## Clone and checkout (macOS / SEDONA)
+## Clone and checkout
 If the named project folder already exists but is EMPTY, clone into it:
 ```bash
-mkdir -p /Volumes/SEDONA/Projects/chiptunes-player-nitros9
-cd /Volumes/SEDONA/Projects/chiptunes-player-nitros9
+mkdir -p chiptunes-player-nitros9
+cd chiptunes-player-nitros9
 git clone --branch feature/multitasking-eou https://github.com/TandyColorComputer3/CCT_Player.git .
 git remote add upstream https://github.com/dragonbytes/CCT_Player.git
 git remote -v
@@ -31,10 +41,10 @@ If that directory already contains a Git checkout, do not clone again: use `git 
 ## Dependencies
 - macOS MAME: `/Applications/Emulators/Ample.app/Contents/MacOS/mame64` (usual local installation)
 - CoCo 3/HD6309 MAME driver: `coco3h`, `-ramsize 2M`
-- EOU canonical test media: `/Volumes/SEDONA/Projects/CoCo3_MCP_Server_NOS9/media/63EMU.DSK` and `63SDC-MCP-DEV.VHD`
+- EOU canonical test media: `63EMU.DSK` and `63SDC-MCP-DEV.VHD` in `MCP_MEDIA_DIR` (default `../CoCo3_MCP_Server_NOS9/media`)
 - LWTOOLS `lwasm` (use `lwasm --version`)
-- ToolShed `os9` (default executable: `/Users/magneto-optimus/Documents/Coding/toolshed-2.2/build/unix/os9/os9`)
-- Optional MCP Lua bridge: `/Volumes/SEDONA/Projects/CoCo3_MCP_Server_NOS9/MCP/scripts/bridge.lua`, with the MCP server running separately
+- ToolShed `os9` (set `TOOLSHED_OS9` or put `os9` on PATH)
+- Optional MCP Lua bridge: `MCP_BRIDGE` (default `../CoCo3_MCP_Server_NOS9/MCP/scripts/bridge.lua`), with the MCP server running separately
 
 Any binary path can be overridden with environment variables: `LWASM_BIN`, `TOOLSHED_OS9`, `MAME_BIN`, `MAME_ROMPATH`, `MCP_MEDIA_DIR`, `MCP_BRIDGE`.
 

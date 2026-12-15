@@ -2,7 +2,7 @@
 # Make private writable copies. Never edit the canonical MCP media.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-media="${MCP_MEDIA_DIR:-/Volumes/SEDONA/Projects/CoCo3_MCP_Server_NOS9/media}"
+media="${MCP_MEDIA_DIR:-$root/../CoCo3_MCP_Server_NOS9/media}"
 out="$root/emulator/images"
 reset=0
 if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--reset" ]; }; then

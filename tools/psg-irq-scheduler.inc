@@ -2,28 +2,60 @@
 ; never reads the process map. X/Y stream cursors and U survive these calls.
 ; D/CC scratch. No interrupt masking. The system ring holds 256 complete
 ; four-byte events. Full => start once, then park and retry without dropping.
+        ifdef OPL_IRQ
+        ifdef OPL_OPEN_PROBE
+        ifdef OPL_TINY_PROBE
+        ifdef OPL_PROBE_6
+PSG_CLOCK_NAME fcc "/opx6"
+        else
+        ifdef OPL_PROBE_5
+PSG_CLOCK_NAME fcc "/opx5"
+        else
+        ifdef OPL_PROBE_4
+PSG_CLOCK_NAME fcc "/opx4"
+        else
+PSG_CLOCK_NAME fcc "/opxt"
+        endc
+        endc
+        endc
+        else
+PSG_CLOCK_NAME fcc "/opxp"
+        endc
+        else
+PSG_CLOCK_NAME fcc "/opls"
+        endc
+        else
         ifdef GMC_IRQ
 PSG_CLOCK_NAME fcc "/gmcs"
         else
 PSG_CLOCK_NAME fcc "/psgs"
+        endc
         endc
       fcb 13
 PSG_QUEUE_OPEN
       pshs x,y
       lda clockPath,u
       bpl PSG_QUEUE_OPENED
-      ; Each build owns one fixed cartridge slot; 0=GMC slot 1,
-      ; 1=CoCoPSG slot 2. Other requested slots fail before hardware access.
+      ; OPL uses fixed virtual slot 5. GMC/PSG honor their physical slot
+      ; options and reject an unsupported selection before hardware access.
+        ifdef OPL_IRQ
+      lda #4
+        else
         ifdef GMC_IRQ
       lda mpiGMC,u
         else
       lda mpiPSG,u
         endc
       anda #3
+        endc
+        ifdef OPL_IRQ
+      cmpa #4
+        else
         ifdef GMC_IRQ
       cmpa #0
         else
       cmpa #1
+        endc
         endc
       beq PSG_QUEUE_SLOT_OK
       ldb #E$BMode
@@ -41,6 +73,22 @@ PSG_CLOCK_START
       pshs x,y
       lbsr PSG_QUEUE_OPEN
       lbcs PSG_CLOCK_ERROR
+        ifdef OPL_IRQ
+      ; User state: select OPL2/OPL3 mode before any queued note can start.
+      ; X=1 for OPL3, 2 for OPL2. The driver performs bounded writes.
+      clra
+      ldb vgmChipType,u
+      cmpb #1
+      beq PSG_OPL_MODE_OK
+      cmpb #2
+      lbne PSG_CLOCK_ERROR_MODE
+PSG_OPL_MODE_OK
+      tfr d,x
+      lda clockPath,u
+      ldb #$83
+      os9 I$SetStt
+      lbcs PSG_CLOCK_ERROR
+        endc
       clra
       clrb
       std clockDeadline,u
@@ -59,6 +107,11 @@ PSG_CLOCK_ERROR
       orcc #1
 PSG_CLOCK_RETURN
       puls x,y,pc
+        ifdef OPL_IRQ
+PSG_CLOCK_ERROR_MODE
+      ldb #E$BMode
+      bra PSG_CLOCK_ERROR
+        endc
 
 ; Final close cancels consumption and releases any remaining owned memory.
 ; Normal playback stops before restoring hardware and closes after unmapping.
@@ -74,12 +127,22 @@ PSG_CLOCK_CLOSE
 PSG_CLOCK_CLOSED
       puls cc,d,x,y,pc
 
-; All decoding, including zero-wait bursts, remains preemptible and yields
-; after 32 commands. Abort is checked before each publication and sleep.
+; User context, no interrupt mask: bound parsing before a cooperative yield.
+; OPL bursts need enough producer work to keep ahead of the 16-write IRQ;
+; other processes can still preempt on interrupts. Clobbers A/CC, preserves X.
+; Check abort on every call and propagate F$Sleep failure in B/carry.
 PSG_CLOCK_BUDGET
       inc clockBurst,u
       lda clockBurst,u
+        ifdef OPL_IRQ
+        ifdef OPL_FAST_YIELD_DIAG
+      cmpa #255
+        else
+      cmpa #128
+        endc
+        else
       cmpa #32
+        endc
       blo PSG_CLOCK_OK
       clr clockBurst,u
       pshs x
@@ -106,7 +169,27 @@ PSG_QUEUE_RETRY
       ldy ,s
       ldx clockTarget+2,u
       lda clockPath,u
+        ifdef OPL_IRQ
+      ldb oplKind,u
+      beq PSG_OPL_BANK_ZERO
+      cmpb #1
+      beq PSG_OPL_BANK_ONE
+      cmpb #$fe
+      beq PSG_OPL_WAIT_MARKER
+      ldb #$8a             ; timed end marker
+      bra PSG_OPL_APPEND
+PSG_OPL_WAIT_MARKER
+      ldb #$89
+      bra PSG_OPL_APPEND
+PSG_OPL_BANK_ONE
+      ldb #$88             ; bank 1 retains all eight register bits
+      bra PSG_OPL_APPEND
+PSG_OPL_BANK_ZERO
+        endc
       ldb #$80
+        ifdef OPL_IRQ
+PSG_OPL_APPEND
+        endc
       os9 I$SetStt
       bcc PSG_QUEUE_ACCEPTED
       cmpb #E$DevBsy
@@ -122,13 +205,61 @@ PSG_QUEUE_STATUS
       lbcs PSG_QUEUE_ERROR
       cmpx #1
       bne PSG_QUEUE_FAILED
-      ; Full ring holds at least 16 service ticks at the 16-record limit.
-      ; Sleep four ticks (EOU Sleep N resumes after N-1): nominal reserve
-      ; is 192 records. Further descheduling can reduce it; signals wake us.
+        ifdef OPL_DEADLINE_DIAG
+      ; OPL-only experiment, user state. A status snapshot can lag the IRQ;
+      ; retry immediately if it already reports space. When full, obtain the
+      ; driver's atomic tick/last-deadline snapshot. A <32 tick horizon (or
+      ; already overdue) gets a cooperative F$Sleep(1) yield; larger horizons
+      ; retain F$Sleep(2). No guarantee of dispatch before a deadline is
+      ; implied. X/Y/D/CC scratch; error B propagates through common cleanup.
+      cmpy #240
+      blo PSG_QUEUE_RETRY
+      lda clockPath,u
+      ldb #$82
+      os9 I$GetStt
+      lbcs PSG_QUEUE_ERROR
+      tfr y,d
+      pshs x
+      subd ,s++
+      bmi PSG_DEADLINE_URGENT
+      cmpd #32
+      blo PSG_DEADLINE_URGENT
+      ldx #2
+      bra PSG_DEADLINE_SLEEP
+PSG_DEADLINE_URGENT
+      ldx #1
+PSG_DEADLINE_SLEEP
+      os9 F$Sleep
+      lbcs PSG_QUEUE_ERROR
+      lbra PSG_QUEUE_RETRY
+        else
+        ifdef OPL_RECHECK_DIAG
+      ; User process, diagnostic OPL build only. I$GetStt returns Y=the
+      ; instantaneous queue count. The failed append may have raced the
+      ; consumer, so retry immediately when the snapshot already shows room;
+      ; otherwise retain the existing bounded F$Sleep. No IRQ mask, map
+      ; change or extra system call. X/Y remain scratch as on this path.
+      ; A subsequent IRQ or competing scheduling may still delay the retry.
+      cmpy #240
+      blo PSG_QUEUE_RETRY
+        endc
+      ; User context: full ring is backpressure, not a reason to mask IRQs.
+      ; The dense OPL producer needs a one-tick retry to refill promptly;
+      ; PSG/GMC retain the existing four-tick retry. EOU F$Sleep N resumes
+      ; after N-1 ticks; signal/error carry returns to PSG_QUEUE_ERROR.
+        ifdef OPL_IRQ
+        ifdef OPL_FAST_YIELD_DIAG
+      ldx #1
+        else
+      ldx #2
+        endc
+        else
       ldx #5
+        endc
       os9 F$Sleep
       lbcs PSG_QUEUE_ERROR
       bra PSG_QUEUE_RETRY
+        endc
 PSG_QUEUE_ACCEPTED
       ldd clockTarget+2,u
       std queueLast,u
@@ -156,6 +287,10 @@ PSG_QUEUE_START_DONE rts
 ; Natural EOF only: publish timed terminal, start a short stream, then drain.
 ; Signals cancel through common cleanup; never drain an error/abort path.
 PSG_QUEUE_FINISH
+        ifdef OPL_IRQ
+      lda #$ff
+      sta oplKind,u
+        endc
       ldd #$ff00
       lbsr PSG_QUEUE_EVENT
       bcs PSG_QUEUE_FINISH_DONE
@@ -226,6 +361,10 @@ PSG_QUEUE_GAP
       subd queueLast,u
       cmpd #4096
       blo PSG_QUEUE_WAIT_DONE
+        ifdef OPL_IRQ
+      lda #$fe
+      sta oplKind,u
+        endc
       ldd #$fe00
       lbsr PSG_QUEUE_EVENT
       lbcs PSG_CLOCK_RETURN
@@ -241,8 +380,18 @@ PSG_QUEUE_WAIT_DONE
 PSG_OWN_ALLOC
       pshs x,y,u
       ldu <uRegImage
+        ifdef OPL_DIAG
+      ; User context, diagnostic only: distinguish the device open from the
+      ; owned F$AllRAM SetStat. U is process data; no IRQ or timing path.
+      lda #5
+      sta diagRamStage,u
+        endc
       lbsr PSG_QUEUE_OPEN
       bcs PSG_ALLOC_RETURN
+        ifdef OPL_DIAG
+      lda #6
+      sta diagRamStage,u
+        endc
       lda clockPath,u
       ldb #$84
       os9 I$SetStt

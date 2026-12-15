@@ -48,8 +48,13 @@ Turn Todd Wallace's CoCo ChipTunes Player 1.6 into a NitrOS-9 Level II Ease of U
 - `bash scripts/setup-mame.sh` copies canonical EOU media into **ignored, project-local, writable** images without overwriting existing copies; `--reset` intentionally refreshes them with MAME stopped.
 - `bash scripts/stage-test-disk.sh [song.vgm ...]` creates an RBF test disk; do not do this while MAME has the disk mounted.
 - `bash scripts/run-mame.sh [base|psg|gmc] [--mcp]` boots `coco3h`, 2 MB, 63EMU helper and EOU VHD, and optionally the existing MCP Lua bridge. RGB color setting is configured once via the MAME UI.
-- Never modify canonical files in `/Volumes/SEDONA/Projects/CoCo3_MCP_Server_NOS9/media`; never commit ROMs, VHD/DSK images, song dumps, private paths or generated binaries.
+- Never modify canonical files in `$MCP_MEDIA_DIR (default ../CoCo3_MCP_Server_NOS9/media)`; never commit ROMs, VHD/DSK images, song dumps, private paths or generated binaries.
 - Document each architecture change with rationale, exact build/test commands, current observed limitations, and rollback. See `docs/DEVELOPMENT.md`.
 
 ## Human-oriented assembly comments
 For new/modified ASM, explain intent, register inputs/outputs, clobbers, process context (user/system/IRQ), byte layout, timing/critical-section budget, error exit, and all OS-9 calls. Prefer meaningful names and small labeled routines. Do not make source-wide cosmetic rewrites while fixing the scheduler.
+
+## Local CodeGraph
+- Use `codegraph explore`, `query`, or `callers` when navigating the Python, Lua, and C++ tooling. Run `codegraph sync` after changes when needed.
+- The local `.codegraph/` index is ignored by Git. Keep `codegraph.json` exclusions for generated outputs, emulator media/state, ROMs, and the MAME checkout under `build/`.
+- CodeGraph does not understand the 6809/6309 assembly here. Assembly `.inc` files are explicitly excluded to prevent PHP misclassification; use source searches, LWASM listings, and verified runtime traces for assembly and OS-9 behavior.
