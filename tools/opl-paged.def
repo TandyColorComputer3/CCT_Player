@@ -1,0 +1,10 @@
+; Private protocol for the matched HD6309 stock-boot experiment.
+; $70..$7F are reserved for user definitions in os9.d. The installer
+; requires both $7E entries to be empty. $7F belongs to I/O dispatch.
+OPL_Service equ $7e
+OPL_Install equ $8d
+OPL_Drop    equ $ff
+OPL_Claim   equ $fe
+OPL_Rearm   equ $fd
+OPL_Start   equ $fc
+OPL_Waiter  equ $fb
