@@ -1,5 +1,6 @@
 ; Experimental streaming CoCoPSG/GMC driver. HD6309 EOU SCF system context.
-; Queue storage belongs to IOMan, never to the producer's logical map.
+; Queue storage belongs to IOMan or, with OPL_BLOCK_RING, driver-owned
+; physical RAM. Neither depends on the producer's logical map.
 ; One owner path; one producer. Atomic Append may refill while Running.
 ; SetStat $80: append X=modulo tick, Y=register:value. CoCoPSG uses
 ; registers 0..13; GMC uses register 0 and one raw command byte in value.
@@ -9,12 +10,20 @@
 ; Resource SetStat $84/$85/$86/$87: allocate/map/clear/free one owned block.
 ; Only the opening process may use this path; cctirq never forks with it open.
 ; States 0=loading,1=running,2=complete,3=underrun,4=stopped.
-; IRQ consumes <=16 records/tick, including no-op markers.
-; Overflow stays queued for the next tick.
+; IRQ consumes <=16 records/tick, including no-op markers. The opt-in
+; Overflow stays queued for the next tick. In the OPL_ASSIST test the
+; owning SCF path can help with deferred writes between callbacks.
+; OPL_PRIME adds SetStat $8B for tick-zero setup before Start.
+; OPL_ASSIST adds SetStat $8C for due writes during the final drain.
 ; No OS calls, process pointers, allocation, parser or wait in IRQ context.
 ; Separate module; the original PSGQueue remains eight writes/tick.
         ifndef IRQ_BUDGET
 IRQ_BUDGET equ 16
+        endc
+        ifdef OPL_BLOCK_RING
+        ifndef OPL_DRIVER
+        error OPL_BLOCK_RING requires OPL_DRIVER
+        endc
         endc
         ifdef OPL_QUEUE_1024
 OPL_QUEUE_512 equ 1     ; select shared word-index implementation
@@ -42,7 +51,11 @@ QUEUE_CAP equ 256
 H6309 equ 1
         include os9.d
         include scf.d
+        ifdef OPL_PAGED
+        mod End,Name,Drivr+Objct,ReEnt,Entry,V.SCF
+        else
         mod End,Name,Drivr+Objct,ReEnt,Entry,MemSize
+        endc
         fcb UPDAT.+SHARE.
         ifdef OPL_DRIVER
         ifdef OPL_OPEN_PROBE
@@ -64,7 +77,11 @@ Name    fcs "OPLPrbTiny"
 Name    fcs "OPLProbe"
         endc
         else
+        ifdef OPL_PAGED
+Name    fcs "OPLPages"
+        else
 Name    fcs "OPLStream"
+        endc
         endc
         else
         ifdef GMC_DRIVER
@@ -93,6 +110,30 @@ Unders  rmb 2
 Sealed  rmb 1
 Limit   rmb 1
 PreviousControl rmb 1
+        ifdef OPL_BLOCK_RING
+RingBlock rmb 2         ; F$AllRAM result separate from song ownership
+        ifdef OPL_ASSIST
+Deferred rmb 1          ; IRQ hit its limit, SCF may check the next deadline
+        endc
+RingRead rmb 2          ; absolute pointers inside temporary system window
+RingWrite rmb 2
+        ifdef OPL_TWO_BLOCKS
+ReadBank rmb 1          ; IRQ owns the read bank, SCF owns the write bank
+WriteBank rmb 1
+        endc
+        ifdef OPL_READ_CACHE
+CacheRecords equ 8
+CacheLeft rmb 1         ; published entries still counted in Count
+CacheNext rmb 2
+ReadEvent rmb 5*CacheRecords
+        else
+ReadEvent rmb 5         ; tick, register, value, bank or marker
+        endc
+WriteEvent rmb 5        ; IRQ and SCF need separate scratch
+AppendKind rmb 1
+ActiveBank rmb 1
+Prepared rmb 1
+        else
         ifdef OPL_TINY_PROBE
 Queue   rmb 1           ; never accessed: $84 deliberately fails first
         else
@@ -107,6 +148,7 @@ QueueKind rmb QUEUE_CAP  ; 0/1=bank, FE=no-op, FF=end; full 8-bit reg retained
 AppendKind rmb 1
 ActiveBank rmb 1
 Prepared rmb 1
+        endc
         endc
         ifdef OPL_TINY_PROBE
 OwnedBlocks rmb 1       ; unused: allocation is rejected before ownership
@@ -133,16 +175,25 @@ ProbePadding rmb 812     ; 873 bytes, four pages
         ifdef IRQ_FAIL_ALLOC
 AllocationAttempts rmb 1   ; diagnostic only; production storage unchanged
         endc
+        ifdef OPL_PAGED
+OPL_Parent rmb 2
+OPL_Process rmb 2
+OPL_Frame rmb PD.RGS+2
+        endc
 MemSize equ .
+        ifdef OPL_PAGED
+        include tools/opl-paged.inc
+        else
 Entry   lbra Init
         lbra Read
         lbra Unknown
         lbra GetStat
         lbra SetStat
         lbra Term
+        endc
 Poll    fcb 0,1,10
 ; System Init: F$IRQ registers packet status/mask/handler/storage; F$VIRQ
-; schedules its pending bit every video tick. Roll back IRQ if VIRQ fails.
+; starts with a one-tick countdown. Roll back IRQ if VIRQ fails.
 Init
         clr IRQInstalled,u
         clr TimerInstalled,u
@@ -235,7 +286,11 @@ SetStat cmpa #SS.Open
         ifdef OPL_PAIR_DIAG
         lbeq Open
         else
+        ifdef OPL_ASSIST
+        lbeq Open
+        else
         beq Open
+        endc
         endc
         cmpy Owner,u
         lbne Busy
@@ -264,6 +319,14 @@ SetStat cmpa #SS.Open
         lbeq AppendWait
         cmpa #$8a
         lbeq AppendEnd
+        ifdef OPL_PRIME
+        cmpa #$8b
+        lbeq OPL_PrimeSetup
+        endc
+        ifdef OPL_ASSIST
+        cmpa #$8c
+        lbeq OPL_AssistDue
+        endc
         ifdef OPL_PAIR_DIAG
         cmpa #$90
         blo PairNotSelected
@@ -295,6 +358,10 @@ OK      clrb
         rts
 Open    ldd Owner,u
         lbne Busy
+        ifdef OPL_BLOCK_RING
+        lbsr RingOpen
+        lbcs Return
+        endc
         ifndef GMC_DRIVER
         ifndef OPL_DRIVER
         lbsr ClaimControl
@@ -313,6 +380,9 @@ Open    ldd Owner,u
         std Unders,u
         std Last,u
         sta State,u
+        ifdef OPL_ASSIST
+        sta Deferred,u
+        endc
         sta Sealed,u
         ifdef OPL_DRIVER
         sta Prepared,u
@@ -331,6 +401,10 @@ Close   lbsr Stop
         ifndef OPL_DRIVER
         lbsr ReleaseControl
         endc
+        endc
+        ifdef OPL_BLOCK_RING
+        lbsr RingClose
+        lbcs Return
         endc
         lbsr ReleaseMemory
         lbcs Return
@@ -475,6 +549,9 @@ Append
         clr AppendKind,u
 AppendLockedEntry
         endc
+        ifdef OPL_BLOCK_RING
+        include tools/opl-block-ring.inc
+        else
         pshs cc
         orcc #$50
 AppendLocked
@@ -585,8 +662,10 @@ AppendBusy
 AppendInvalid
         puls cc
         lbra Invalid
+        endc
 ; Atomic status snapshot: <=4 data word accesses plus register-frame stores.
-GetStat cmpa #$80
+GetStat
+        cmpa #$80
         beq Status
         ifdef OPL_DEADLINE_DIAG
         ; System process context, experimental OPL build only. Return the
@@ -638,10 +717,20 @@ IRQ     lda #$80
         ldd Ticks,u
         addd #1
         std Ticks,u
+        ifdef OPL_ASSIST
+        clr Deferred,u
+        endc
         lda #IRQ_BUDGET
         sta Limit,u
 Next    ldd Count,u
         beq Underrun
+        ifdef OPL_BLOCK_RING
+        lbsr RingPeek
+        ldd Ticks,u
+        subd ,x
+        lbmi OK
+        lda 4,x
+        else
         ifdef OPL_QUEUE_512
         ldd Head,u
         else
@@ -672,6 +761,7 @@ Next    ldd Count,u
         lda ,x
         puls x
         endc
+        endc
         cmpa #$ff
         beq Complete
         tst Limit,u
@@ -701,6 +791,9 @@ Consume
 Budget  ldd Budgets,u
         addd #1
         std Budgets,u
+        ifdef OPL_ASSIST
+        inc Deferred,u
+        endc
         lbra OK
 Underrun
         tst Limit,u
@@ -735,11 +828,31 @@ EndPlay sta State,u
         endc
         lbra OK
         ifdef OPL_DRIVER
-; IRQ context: one bounded index/count update for either an OPL write or the
+; IRQ or exclusive SCF consumer: one index/count update for an OPL write or the
 ; terminal record. U=driver storage; D and CC scratch. No OS call or mask.
-; The 240-record ring wraps explicitly; Count publishes/dequeues atomically
+; Each ring wraps explicitly. Count publishes/dequeues atomically
 ; under the interrupt context established by the caller.
 AdvanceHeadCount
+        ifdef OPL_BLOCK_RING
+        ifdef OPL_READ_CACHE
+        ; RingRead already points beyond the copied group. Only now does
+        ; one slot become reusable by the producer.
+        dec CacheLeft,u
+        ldd CacheNext,u
+        addd #5
+        std CacheNext,u
+        else
+        ldd RingRead,u
+        addd #5
+        cmpd #RingEnd
+        blo RingHead
+        ifdef OPL_TWO_BLOCKS
+        eim #1,ReadBank,u
+        endc
+        ldd #RingBase
+RingHead std RingRead,u
+        endc
+        else
         ifdef OPL_QUEUE_512
         ; IRQ context: bounded 16-bit wrap, no calls, sleep or allocation.
         ; U=driver storage, D/CC scratch. Consumer owns Head and Count.
@@ -766,6 +879,7 @@ HeadWordIndex
         blo HeadCount
         clr Head,u
 HeadCount
+        endc
         endc
         ldd Count,u
         subd #1
@@ -1141,6 +1255,11 @@ WritePSG
         sta >$ff7f
         puls cc,d,pc
         endc
+        endc
+        ifdef OPL_PAGED
+OPL_Data equ *
+OPL_Bytes equ OPL_Data-OPL_Code
+OPL_Size equ OPL_Bytes+MemSize
         endc
         emod
 End     equ *

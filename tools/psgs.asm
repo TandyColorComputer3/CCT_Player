@@ -31,8 +31,13 @@ Driver  fcs "OPLProbe"
 Name    fcs "opxp"
         endc
         else
+        ifdef OPL_PAGED
+Driver  fcs "OPLPages"
+Name    fcs "oplp"
+        else
 Driver  fcs "OPLStream"
 Name    fcs "opls"
+        endc
         endc
         else
         ifdef GMC_DRIVER

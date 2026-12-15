@@ -133,7 +133,13 @@ vgmSongLengthSecs RMB   1
 PSG_SAMPLES_PER_TICK EQU   882
 PSG_SLEEP_PHASE_SAMPLES EQU 258
         else
+        ifdef OPL_MEASURED_NTSC
+; Measured coco3h interval about 16.688 ms * 44100 = 735.95 samples.
+; Only deadline conversion changes. VGM $62 still adds exactly 735.
+PSG_SAMPLES_PER_TICK EQU   736
+        else
 PSG_SAMPLES_PER_TICK EQU   735
+        endc
 PSG_SLEEP_PHASE_SAMPLES EQU 215
         endc
 psgPrevControl    RMB   1
@@ -319,7 +325,12 @@ strErrorParams          FCN   "Error: Invalid parameter. Type \x22cctplaymt\x22 
 strErrorParams          FCN   "Error: Invalid parameter. Type \x22cctplay\x22 for usage/syntax information.\r\n"
         endc
         endc
+        ifdef OPL_BLOCK_RING
+; Keep the research worker and driver inside one 8 KiB load block.
+strErrorSuddenEnd       FCN   "Unexpected EOF.\r\n"
+        else
 strErrorSuddenEnd       FCN   "\r\nError: Song data ended unexpectedly. Incomplete file? Exiting.\r\n"
+        endc
         ifdef OPL_DIAG
         ifdef OPL_OPEN_PROBE
         ifdef OPL_TINY_PROBE
@@ -343,7 +354,11 @@ strErrorUnknown         FCN   "\r\ncctoprb: unknown error.\r\n"
 strErrorUnknown         FCN   "\r\ncctodbg: unknown error.\r\n"
         endc
         else
+        ifdef OPL_BLOCK_RING
+strErrorUnknown         FCN   "Unknown error.\r\n"
+        else
 strErrorUnknown         FCN   "\r\nError: Something weird has happened, probably a bug. Sorry about that. Aborting.\r\n"
+        endc
         endc
         ifdef IRQ_STREAM
         ifdef OPL_IRQ

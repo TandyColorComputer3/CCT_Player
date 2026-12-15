@@ -1,7 +1,25 @@
-; Experimental user-state producer. Only scalar registers cross SCF; the IRQ
-; never reads the process map. X/Y stream cursors and U survive these calls.
-; D/CC scratch. No interrupt masking. The system ring holds 256 complete
-; four-byte events. Full => start once, then park and retry without dropping.
+; User-state producer. The normal path uses SCF. OPL_PAGED transports the
+; same register values through the temporary OS-9 service set up by its
+; parent. The IRQ never reads the process map. X/Y stream cursors and U
+; survive these calls. D/CC scratch, no interrupt masking. On a full ring
+; start once, then park and retry without dropping the pending event.
+        ifdef OPL_PAGED
+        include tools/opl-paged.def
+CCT_SetStatus macro
+      os9 OPL_Service
+      endm
+CCT_GetStatus macro
+      clrb
+      os9 OPL_Service
+      endm
+        else
+CCT_SetStatus macro
+      os9 I$SetStt
+      endm
+CCT_GetStatus macro
+      os9 I$GetStt
+      endm
+        endc
         ifdef OPL_IRQ
         ifdef OPL_OPEN_PROBE
         ifdef OPL_TINY_PROBE
@@ -61,10 +79,19 @@ PSG_QUEUE_OPEN
       ldb #E$BMode
       lbra PSG_CLOCK_ERROR
 PSG_QUEUE_SLOT_OK
+        ifdef OPL_PAGED
+      ; The waiting parent installed the service before F$Fork. Claim
+      ; its single producer position before requesting any song RAM.
+      ldb #OPL_Claim
+      os9 OPL_Service
+      lbcs PSG_CLOCK_ERROR
+      clra
+        else
       leax PSG_CLOCK_NAME,pcr
       lda #UPDAT.
       os9 I$Open
       lbcs PSG_CLOCK_ERROR
+        endc
       sta clockPath,u
 PSG_QUEUE_OPENED
       clrb
@@ -86,7 +113,7 @@ PSG_OPL_MODE_OK
       tfr d,x
       lda clockPath,u
       ldb #$83
-      os9 I$SetStt
+      CCT_SetStatus
       lbcs PSG_CLOCK_ERROR
         endc
       clra
@@ -120,7 +147,16 @@ PSG_CLOCK_CLOSE
       pshs cc,d,x,y
       lda clockPath,u
       bmi PSG_CLOCK_CLOSED
+        ifdef OPL_PAGED
+      ; With a live parent, leave final teardown to it after F$Wait.
+      ; If orphaned, release directly. F$SRtMem uses the saved U field.
+      pshs u
+      ldb #OPL_Drop
+      os9 OPL_Service
+      puls u
+        else
       os9 I$Close
+        endc
       bcs PSG_CLOCK_CLOSED
       lda #$ff
       sta clockPath,u
@@ -190,7 +226,7 @@ PSG_OPL_BANK_ZERO
         ifdef OPL_IRQ
 PSG_OPL_APPEND
         endc
-      os9 I$SetStt
+      CCT_SetStatus
       bcc PSG_QUEUE_ACCEPTED
       cmpb #E$DevBsy
       lbne PSG_QUEUE_ERROR
@@ -201,7 +237,7 @@ PSG_OPL_APPEND
 PSG_QUEUE_STATUS
       lda clockPath,u
       ldb #$80
-      os9 I$GetStt
+      CCT_GetStatus
       lbcs PSG_QUEUE_ERROR
       cmpx #1
       bne PSG_QUEUE_FAILED
@@ -216,7 +252,7 @@ PSG_QUEUE_STATUS
       blo PSG_QUEUE_RETRY
       lda clockPath,u
       ldb #$82
-      os9 I$GetStt
+      CCT_GetStatus
       lbcs PSG_QUEUE_ERROR
       tfr y,d
       pshs x
@@ -277,9 +313,36 @@ PSG_QUEUE_ABORT
       leas 2,s
       puls x,y,pc
 PSG_QUEUE_START
+        ifdef OPL_PRIME
+; User context. Ask the owning driver to send at most 32 groups of 16
+; setup writes before starting the clock. X=0 ends setup early. A/B/CC
+; scratch, X/Y/U preserved. Check cancellation between groups. Preserve
+; carry/B on an OS error so the normal stop and close path handles it.
+      ldb #32
+      pshs x,y,b
+OPL_PrimeGroup
+      tst abortFlag,u
+      beq OPL_PrimeRequest
+      comb
+      ldb #S$Intrpt
+      bra OPL_PrimeExit
+OPL_PrimeRequest
+      lda clockPath,u
+      ldb #$8b
+      CCT_SetStatus
+      bcs OPL_PrimeExit
+      cmpx #0
+      beq OPL_PrimeExit
+      dec ,s
+      bne OPL_PrimeGroup
+OPL_PrimeExit
+      leas 1,s
+      puls x,y
+      bcs PSG_QUEUE_START_DONE
+        endc
       lda clockPath,u
       ldb #$81
-      os9 I$SetStt
+      CCT_SetStatus
       bcs PSG_QUEUE_START_DONE
       inc queueStarted,u
 PSG_QUEUE_START_DONE rts
@@ -302,17 +365,29 @@ PSG_QUEUE_FINISH
 PSG_QUEUE_DRAIN
       tst abortFlag,u
       bne PSG_QUEUE_DRAIN_ABORT
+        ifdef OPL_ASSIST
+      ; User state. With no more appends, give SCF one chance per wake
+      ; to help IRQ with already due writes. D/X/Y scratch, U preserved.
+      lda clockPath,u
+      ldb #$8c
+      CCT_SetStatus
+      lbcs PSG_CLOCK_ERROR
+        endc
       lda clockPath,u
       ldb #$80
-      os9 I$GetStt
+      CCT_GetStatus
       lbcs PSG_CLOCK_ERROR
       cmpx #2
       beq PSG_QUEUE_DRAIN_DONE
       cmpx #1
       bne PSG_QUEUE_DRAIN_ERROR
+        ifdef OPL_ASSIST
+      ldx #2
+        else
       ; The terminal is queued: only completion reporting waits here.
       ; Four-tick polling reduces calls without delaying any sound event.
       ldx #5
+        endc
       os9 F$Sleep
       lbcs PSG_CLOCK_ERROR
       bra PSG_QUEUE_DRAIN
@@ -326,6 +401,7 @@ PSG_QUEUE_DRAIN_ABORT
       orcc #1
       puls x,y,pc
 PSG_QUEUE_FINISH_DONE rts
+
 
 ; D=unsigned samples. Preserve exact fractional samples across waits/loops.
 ; Ceil only event deadlines. Every 4096 ticks of silence publish a no-op;
@@ -394,7 +470,7 @@ PSG_OWN_ALLOC
         endc
       lda clockPath,u
       ldb #$84
-      os9 I$SetStt
+      CCT_SetStatus
       bcs PSG_ALLOC_RETURN
       tfr x,d
 PSG_ALLOC_RETURN
@@ -405,7 +481,7 @@ PSG_OWN_MAP
       ldu <uRegImage
       lda clockPath,u
       ldb #$85
-      os9 I$SetStt
+      CCT_SetStatus
       bcs PSG_RESOURCE_ERROR
       tfr y,u
       puls d,x,y
@@ -418,7 +494,7 @@ PSG_OWN_CLEAR
       ldu <uRegImage
       lda clockPath,u
       ldb #$86
-      os9 I$SetStt
+      CCT_SetStatus
       bra PSG_RESOURCE_RESULT
 ; X=owned physical block, B=1; driver rejects release while still mapped.
 PSG_OWN_FREE
@@ -426,7 +502,7 @@ PSG_OWN_FREE
       ldu <uRegImage
       lda clockPath,u
       ldb #$87
-      os9 I$SetStt
+      CCT_SetStatus
 PSG_RESOURCE_RESULT
       bcc PSG_RESOURCE_RETURN
 PSG_RESOURCE_ERROR
@@ -440,6 +516,6 @@ PSG_QUEUE_STOP
       lda clockPath,u
       bmi PSG_QUEUE_STOPPED
       ldb #$82
-      os9 I$SetStt
+      CCT_SetStatus
 PSG_QUEUE_STOPPED
       puls cc,d,x,y,pc
