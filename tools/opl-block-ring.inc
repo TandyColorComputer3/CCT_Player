@@ -297,7 +297,7 @@ OPL_PrimeReturn
 
         ifdef OPL_ASSIST
 ; System process, owner only. Enter after append or during drain via
-; SetStat $8C.
+; SetStat $8C (sealed status in the worker wait experiment).
 ; U=driver, D/X/Y/CC scratch, carry clear. No OS calls.
 ; IRQ delivers each scheduled tick. After it defers work, help with up to 16 due
 ; writes. The IRQ can run between records, so check state and deadline

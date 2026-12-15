@@ -17,8 +17,17 @@
 ; OPL_PRIME adds SetStat $8B for tick-zero setup before Start.
 ; OPL_ASSIST adds SetStat $8C for due writes during the final drain.
 ; OPL_QUIET arms our VIRQ packet for the next committed deadline.
+; OPL_WORKER_WAIT shares the count and assists on sealed status reads.
 ; No OS calls, process pointers, allocation, parser or wait in IRQ context.
 ; Separate module; the original PSGQueue remains eight writes/tick.
+        ifdef OPL_WORKER_WAIT
+        ifndef OPL_QUIET
+        error Worker wait requires the quiet VIRQ packet
+        endc
+        ifndef OPL_ASSIST
+        error Worker wait requires assisted drain
+        endc
+        endc
         ifdef OPL_QUIET
         ifndef OPL_PAGED
         error Quiet countdown needs the private paged service
@@ -716,6 +725,13 @@ Status  ldy PD.RGS,y
         clra
         ldb State,u
         std R$X,y
+        ifdef OPL_WORKER_WAIT
+        ; Private service only. Include the remaining VIRQ ticks in D.
+        ; Two extra word accesses under the same saved CC. The worker
+        ; treats this as a hint and never changes the packet itself.
+        ldd Packet+Vi.Cnt,u
+        std R$D,y
+        endc
         ldd Count,u
 StoreY  std R$Y,y
         puls cc

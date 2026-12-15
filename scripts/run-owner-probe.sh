@@ -81,6 +81,11 @@ if [[ ${OWNER_QUIET:-0} == 1 ]]; then
   [[ $dense == 1 ]] || exit 2
   queue+=(--define=OPL_QUIET)
 fi
+if [[ ${OWNER_PARK:-0} == 1 ]]; then
+  [[ ${OWNER_QUIET:-0} == 1 ]] || exit 2
+  queue+=(--define=OPL_WORKER_WAIT)
+  opl+=(--define=OPL_WORKER_WAIT)
+fi
 if [[ $timing != nominal ]]; then
   opl+=(--define=OPL_MEASURED_NTSC)
 fi

@@ -117,6 +117,7 @@ end
 local mapped,irqStart
 local trace
 local polling
+local worker
 local mapStart,maxWindow=0,0
 local copies,errors,irqCount,maxRun,maxEnd=0,0,0,0,0
 local assisted,locked,maxAssist=0,0,0
@@ -143,6 +144,7 @@ local function watchDriver(base)
         end)
     end
     if polling then polling.watch(base,hook) end
+    if worker then worker.watch(base,hook) end
     if symbols.OPL_AssistLocked then
         hook('OPL_AssistLocked',function() locked=now() end)
         hook('OPL_AssistRelease',function()
@@ -239,6 +241,10 @@ local function watchOpen()
 end
 local function install()
     if symbols.OPL_Call then watchOpen() end
+    if os.getenv('OWNER_WORKER_TRACE')=='1' then
+        assert(symbols.OPL_ArmQuiet,'worker trace requires the quiet driver')
+        worker=dofile('mame/owner-worker.lua')(out,file,cpu,mem,regs,ram,byte,word,now,taps,symbols,serviceEntry)
+    end
     if symbols.OPL_ArmQuiet or os.getenv('OWNER_POLL')=='1' then
         assert(symbols.OPL_Call,'poll trace requires the paged service')
         polling=dofile('mame/owner-poll.lua')(out,cpu,mem,regs,byte,word,now,taps,symbols,serviceEntry)
@@ -397,6 +403,7 @@ emu.register_frame_done(function()
         bus:close()
         service:close()
         if polling then polling.close() end
+        if worker then worker.close() end
         print('COPIES/errors',copies,errors+(mapped and 1 or 0))
         print('MAX map pair us',maxWindow)
         print('ASSIST writes/max body us',assisted,maxAssist)

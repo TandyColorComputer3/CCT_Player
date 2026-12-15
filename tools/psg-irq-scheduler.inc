@@ -3,6 +3,14 @@
 ; parent. The IRQ never reads the process map. X/Y stream cursors and U
 ; survive these calls. D/CC scratch, no interrupt masking. On a full ring
 ; start once, then park and retry without dropping the pending event.
+        ifdef OPL_WORKER_WAIT
+        ifndef OPL_PAGED
+        error Worker wait needs the private status service
+        endc
+        ifndef OPL_ASSIST
+        error Worker wait needs assisted drain
+        endc
+        endc
         ifdef OPL_PAGED
         include tools/opl-paged.def
 CCT_SetStatus macro
@@ -280,18 +288,25 @@ PSG_DEADLINE_SLEEP
       blo PSG_QUEUE_RETRY
         endc
       ; User context: full ring is backpressure, not a reason to mask IRQs.
-      ; The dense OPL producer needs a one-tick retry to refill promptly;
+      ; Dense OPL retries in one tick unless the private service reports
+      ; enough time before the next write for a longer wait.
       ; PSG/GMC retain the existing four-tick retry. EOU F$Sleep N resumes
       ; after N-1 ticks; signal/error carry returns to PSG_QUEUE_ERROR.
         ifdef OPL_IRQ
         ifdef OPL_FAST_YIELD_DIAG
       ldx #1
         else
+        ifdef OPL_WORKER_WAIT
+      lbsr OPL_WorkerWait
+      bne PSG_QUEUE_ABORT
+        else
       ldx #2
+        endc
         endc
         else
       ldx #5
         endc
+PSG_QUEUE_RETRY_SLEEP
       os9 F$Sleep
       lbcs PSG_QUEUE_ERROR
       bra PSG_QUEUE_RETRY
@@ -366,12 +381,14 @@ PSG_QUEUE_DRAIN
       tst abortFlag,u
       bne PSG_QUEUE_DRAIN_ABORT
         ifdef OPL_ASSIST
+        ifndef OPL_WORKER_WAIT
       ; User state. With no more appends, give SCF one chance per wake
       ; to help IRQ with already due writes. D/X/Y scratch, U preserved.
       lda clockPath,u
       ldb #$8c
       CCT_SetStatus
       lbcs PSG_CLOCK_ERROR
+        endc
         endc
       lda clockPath,u
       ldb #$80
@@ -382,12 +399,18 @@ PSG_QUEUE_DRAIN
       cmpx #1
       bne PSG_QUEUE_DRAIN_ERROR
         ifdef OPL_ASSIST
+        ifdef OPL_WORKER_WAIT
+      bsr OPL_WorkerWait
+      bne PSG_QUEUE_DRAIN_ABORT
+        else
       ldx #2
+        endc
         else
       ; The terminal is queued: only completion reporting waits here.
       ; Four-tick polling reduces calls without delaying any sound event.
       ldx #5
         endc
+PSG_QUEUE_DRAIN_SLEEP
       os9 F$Sleep
       lbcs PSG_CLOCK_ERROR
       bra PSG_QUEUE_DRAIN
@@ -402,6 +425,27 @@ PSG_QUEUE_DRAIN_ABORT
       puls x,y,pc
 PSG_QUEUE_FINISH_DONE rts
 
+        ifdef OPL_WORKER_WAIT
+; User process after a successful running-status call. D=remaining
+; VIRQ ticks, U=worker data. Return X for F$Sleep and Z clear if a
+; signal requested cancellation. Preserve Y/U. D/CC scratch, no mask.
+; The private driver owns the deadline. Sleep at most four ticks,
+; aiming four ticks early. We measured up to 62 ms of preemption
+; between snapshot and sleep in the first trial (see OPL-WORKER-POLLING).
+; EOU sleeps X-1 ticks. X=2 keeps the normal retry for imminent work.
+OPL_WorkerWait
+      ldx #2
+      cmpd #6
+      blo OPL_WaitCheck
+      subd #3
+      tfr d,x
+      cmpx #5
+      bls OPL_WaitCheck
+      ldx #5
+OPL_WaitCheck
+      tst abortFlag,u
+      rts
+        endc
 
 ; D=unsigned samples. Preserve exact fractional samples across waits/loops.
 ; Ceil only event deadlines. Every 4096 ticks of silence publish a no-op;

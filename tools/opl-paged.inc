@@ -154,7 +154,21 @@ OPL_Call
         lblo Unknown
         lbra SetStat
 OPL_Status
+        ifdef OPL_WORKER_WAIT
+; The worker has queued EOF when Sealed is set. Give the existing
+; helper its normal bounded turn before taking the drain snapshot.
+; System process, U=driver. Keep Y=frame across the helper. No extra
+; mask around the call. Status returns D/X/Y in the caller's frame
+; with carry clear. Build both halves with OPL_WORKER_WAIT.
+        tst Sealed,u
+        beq OPL_ReadState
+        pshs y
+        lbsr OPL_AssistDue
+        puls y
+OPL_ReadState
+        else
         lda #$80
+        endc
         lbra GetStat
 
 ; Y=current process descriptor, X=private state. Only the one child of
