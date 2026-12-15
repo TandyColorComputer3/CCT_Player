@@ -10,6 +10,15 @@ Turn Todd Wallace's CoCo ChipTunes Player 1.6 into a NitrOS-9 Level II Ease of U
 - The original repository has no explicit license file. Retain attribution, do not invent a license, and do not import copyrighted music or ROMs into Git.
 - Keep `main` as the unchanged upstream baseline. Develop on `feature/multitasking-eou`; small, reviewable commits. Retain `upstream` Git remote.
 
+## Design for Todd as the continuing maintainer
+**At each milestone, could Todd start at a familiar label, follow the change, test it, and modify it himself using only the proposed contribution?** Treat that as an acceptance criterion. Assume expertise in assembly, music formats, and chip programming. Explain the EOU behavior that motivated each new technique.
+
+- Preserve Todd's introduction, credits, voice, useful hardware comments, source layout, and familiar labels. Keep edits near the behavior they change. Avoid unrelated formatting and renaming.
+- Keep one familiar `cctplay` command. Preserve existing options, chip support, and direct playback of VGM, CCT, and M3U files without requiring host preprocessing. Call out any compatibility gap and its test status.
+- Keep Todd's parser easy to follow. Give timing, audio delivery, and the display distinct responsibilities and small, named interfaces. Use `CCT_` for new shared routines and chip names for hardware-specific work. Keep shared definitions in one place.
+- For the single upstream PR, select one validated playback design. Keep research variants, diagnostic switches, fault injection, emulator patches, and lab tooling on the research branch. Explain each remaining build conditional. SoundLab and the graphical CoCoAmp project stay separate.
+- The compact text display belongs in `cctplay`. On interactive playback it should replace `strPlayingFrozen` automatically and show progress from `-` to `=`. Background playback must leave Shell input alone. On interface quit, offer to stop or finish only the current track. Document and test who owns audio and cleanup after the interface exits. Wait for the user's visual notes before settling the layout or opening Todd's PR.
+
 ## Target platform & toolchain
 - NitrOS-9 EOU **Level II**, CoCo 3; primary target HD6309 at 1.78 MHz and 2 MB RAM; later verify Motorola 6809 and 512 KB where practical.
 - Assemble natively formatted position-independent OS-9 modules using host `lwasm --6309 --format=os9`. Inspect module header/reentrancy/CRC with ToolShed `os9 ident`. Use EOU-specific docs, not unverified original Microware assumptions.
@@ -51,8 +60,17 @@ Turn Todd Wallace's CoCo ChipTunes Player 1.6 into a NitrOS-9 Level II Ease of U
 - Never modify canonical files in `$MCP_MEDIA_DIR (default ../CoCo3_MCP_Server_NOS9/media)`; never commit ROMs, VHD/DSK images, song dumps, private paths or generated binaries.
 - Document each architecture change with rationale, exact build/test commands, current observed limitations, and rollback. See `docs/DEVELOPMENT.md`.
 
-## Human-oriented assembly comments
-For new/modified ASM, explain intent, register inputs/outputs, clobbers, process context (user/system/IRQ), byte layout, timing/critical-section budget, error exit, and all OS-9 calls. Prefer meaningful names and small labeled routines. Do not make source-wide cosmetic rewrites while fixing the scheduler.
+## Assembly comments that teach the change
+- Start each substantial new or modified routine with its purpose and the reason for the design. Describe entry registers, results, preserved registers, clobbers, carry and error exits, and user, system, or IRQ context. Keep obvious helpers brief.
+- Explain each OS-9 call where it matters. State why it is needed, what may block or fail, and how the caller recovers. Describe byte layouts, units, ownership of paths and mappings, and who releases them on completion, cancellation, and failure.
+- For IRQ and masked sections, explain the work bound, measured cost when available, and restoration of CC, registers, mappings, and hardware. Label estimates clearly. Explain the consequence of changing a constraint. For example, holding the MPI slot across a song can prevent a floppy load.
+- Teach with a worked example. Starting at `VGM_YM2149_WAIT_SAMPLES`, show how waits of 400 and 335 samples add up to one nominal NTSC tick. Explain why the remainder survives between waits, when a deadline is rounded, and what happens if service runs late. Tie the explanation to the actual implementation.
+
+## Make the upstream contribution reviewable in steps
+1. Order small commits by concept where practical. Start with state and mapping safety, then timing, background delivery, chip integration, the compact display, quit and cleanup, and documentation. Keep each step buildable where possible. Give each a reason, a reproducible check, and an observable result. Explain dependencies between steps.
+2. Review the diff against Todd's original at each milestone. Check that each new file, abstraction, and conditional earns its place. Compare module size, process data, and driver storage as well as source changes. Keep tests for the behavior each step could break.
+3. Provide a straightforward build command and a short `MULTITASKING.md` walkthrough with a before-and-after diagram and links to actual routine labels. Follow one music command from decoding through timing to a chip write. Cover CPU-cycle waits, OS-9 scheduling, large-file mapping, shared hardware, and both quit paths. Include a small demonstration Todd can repeat without our private media or research checkout.
+4. In the PR, credit Todd's design, suggest a reading order, and report tested configurations, physical observations, known limitations, and remaining checks. Verify that a clean checkout contains everything needed to build and follow the walkthrough.
 
 ## Local CodeGraph
 - Use `codegraph explore`, `query`, or `callers` when navigating the Python, Lua, and C++ tooling. Run `codegraph sync` after changes when needed.
