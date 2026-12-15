@@ -11,6 +11,7 @@
 ; Only the opening process may use this path; cctirq never forks with it open.
 ; States 0=loading,1=running,2=complete,3=underrun,4=stopped.
 ; IRQ consumes <=16 records/tick, including no-op markers. The opt-in
+; OPL_DENSE cached loop tests 26 within the former measured IRQ time.
 ; Overflow stays queued for the next tick. In the OPL_ASSIST test the
 ; owning SCF path can help with deferred writes between callbacks.
 ; OPL_PRIME adds SetStat $8B for tick-zero setup before Start.
@@ -722,6 +723,9 @@ IRQ     lda #$80
         endc
         lda #IRQ_BUDGET
         sta Limit,u
+        ifdef OPL_DENSE
+        include tools/opl-dense.inc
+        else
 Next    ldd Count,u
         beq Underrun
         ifdef OPL_BLOCK_RING
@@ -788,6 +792,7 @@ Consume
         std Count,u
         endc
         bra Next
+        endc
 Budget  ldd Budgets,u
         addd #1
         std Budgets,u
@@ -1140,6 +1145,19 @@ WriteOPL
         ; Standard MAME has no Mega Mini OPL; never touch fake FF50 ports.
         rts
         else
+        ifdef OPL_DENSE
+; Setup and assist use ActiveBank. Y is scratch in both callers.
+; Mute already knows its port. Preserve D so both banks can use it.
+        ldy #$ff50
+        tst ActiveBank,u
+        beq OPL_WritePort
+        leay 2,y
+OPL_WritePort
+        pshs cc,d
+        orcc #$50
+        OPL_Pair 1,s          ; saved D just above CC on the system stack
+        puls cc,d,pc
+        else
         pshs cc,d
         orcc #$50
         lda >$ff7f
@@ -1170,8 +1188,41 @@ WriteOPLDone
         sta >$ff7f
         puls cc,d,pc
         endc
+        endc
 ; Stop/EOF clears rhythm and all eighteen key-on bits. Each pair owns
 ; its own brief mask; no OS call or process-local read occurs here.
+        ifdef OPL_DENSE
+; System process or terminal IRQ. Preserve D/X/Y/U/W, flags scratch.
+; Keep all 55 writes in their original order. Sharing the two-bank
+; sequence saves room in the ten-page service and shortens the mute.
+MuteChip
+        pshs x,y,d
+        pshsw
+        leax MuteRelease,pcr
+        ldw #18
+MuteReleaseNext
+        lda ,x+
+        ldb #$0f
+        bsr OPL_MuteBoth
+        decw
+        bne MuteReleaseNext
+        ldy #$ff50
+        ldd #$bd00
+        bsr OPL_WritePort
+        ldd #$b000
+MuteNext
+        bsr OPL_MuteBoth
+        inca
+        cmpa #$b9
+        bne MuteNext
+        pulsw
+        puls d,x,y,pc
+OPL_MuteBoth
+        ldy #$ff50
+        bsr OPL_WritePort
+        leay 2,y
+        bra OPL_WritePort
+        else
 MuteChip
         pshs x,y,d
         leax MuteRelease,pcr
@@ -1207,6 +1258,7 @@ MuteNext
         cmpx #$b9
         bne MuteNext
         puls d,y,x,pc
+        endc
 MuteRelease
         fcb $80,$83,$81,$84,$82,$85,$88,$8b,$89
         fcb $8c,$8a,$8d,$90,$93,$91,$94,$92,$95
@@ -1260,6 +1312,11 @@ WritePSG
 OPL_Data equ *
 OPL_Bytes equ OPL_Data-OPL_Code
 OPL_Size equ OPL_Bytes+MemSize
+        ifdef OPL_DENSE
+        ifgt OPL_Size-10*256
+        error Dense playback must fit the existing ten pages
+        endc
+        endc
         endc
         emod
 End     equ *

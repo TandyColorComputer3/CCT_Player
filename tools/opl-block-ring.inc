@@ -141,6 +141,24 @@ RingPeek
         ldx RingRead,u
         leay ReadEvent,u
         sty CacheNext,u
+        ifdef OPL_DENSE
+; A short tail would otherwise need up to seven individual mappings.
+; D = min(cache capacity, records left in bank, committed count).
+; Divide only for the final 1..7 records of a bank. X is record aligned.
+        ldd #CacheRecords
+        cmpx #RingEnd-5*CacheRecords
+        bls RingCheckCount
+        ldd #RingEnd
+        subr x,d
+        divd #5
+        clra
+RingCheckCount
+        cmpd Count,u
+        bls RingBatch
+        ldd Count,u
+RingBatch
+        tfr b,a
+        else
         lda #1
         cmpx #RingEnd-5*CacheRecords
         bhi RingFill
@@ -152,6 +170,7 @@ RingPeek
 RingBatch
         lda #CacheRecords
 RingFill
+        endc
         sta CacheLeft,u
         ldb #5
         mul
