@@ -1,0 +1,160 @@
+diff --git a/src/devices/bus/coco/coco_multi.cpp b/src/devices/bus/coco/coco_multi.cpp
+index 312823b7..6a690c9a 100644
+--- a/src/devices/bus/coco/coco_multi.cpp
++++ b/src/devices/bus/coco/coco_multi.cpp
+@@ -57,6 +57,8 @@
+ #include "coco_multi.h"
+ 
+ #include "cococart.h"
++#include "sound/ymopl.h"
++#include "speaker.h"
+ 
+ #define SLOT1_TAG           "slot1"
+ #define SLOT2_TAG           "slot2"
+@@ -125,7 +127,7 @@ namespace
+ 
+ 		void update_line(int slot_number, line ln);
+ 
+-	private:
++	protected:
+ 		// internal state
+ 		u8 m_select;
+ 		u8 m_block;
+@@ -139,12 +141,30 @@ namespace
+ 
+ 		// methods
+ 		void set_select(u8 new_select);
+-		u8 ff7f_read();
++		virtual u8 ff7f_read();
+ 		void ff7f_write(u8 data);
+ 	};
+ };
+ 
+ 
++// Audio-focused Mega Mini. The four external slots use the standard MPI
++// implementation; virtual slots are decoded here without changing ordinary MPI.
++class coco_megamini_device : public coco_multipak_device
++{
++public:
++ coco_megamini_device(const machine_config &config, const char *tag, device_t *owner, u32 clock);
++protected:
++ virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
++ virtual void device_start() override ATTR_COLD;
++ virtual void device_reset() override ATTR_COLD;
++ virtual u8 ff7f_read() override { return m_select; }
++ virtual u8 scs_read(offs_t offset) override;
++ virtual void scs_write(offs_t offset, u8 data) override;
++private:
++ required_device<ymf262_device> m_opl;
++ u8 m_extended = 0;
++};
++
+ // ======================> dragon_multipak_device
+ 
+ class dragon_multipak_device : public coco_multipak_device
+@@ -242,6 +262,7 @@ INPUT_PORTS_END
+ //**************************************************************************
+ 
+ DEFINE_DEVICE_TYPE_PRIVATE(COCO_MULTIPAK, device_cococart_interface, coco_multipak_device, "coco_multipack", "CoCo Multi-Pak Interface")
++DEFINE_DEVICE_TYPE_PRIVATE(COCO_MEGAMINI, device_cococart_interface, coco_megamini_device, "coco_megamini", "CoCo Mega Mini MPI (audio prototype)")
+ DEFINE_DEVICE_TYPE_PRIVATE(DRAGON_MULTIPAK, device_cococart_interface, dragon_multipak_device, "dragon_multipack", "Dragon Multi-Pak Interface")
+ 
+ 
+@@ -280,6 +301,64 @@ dragon_multipak_device::dragon_multipak_device(const machine_config &mconfig, co
+ {
+ }
+ 
++coco_megamini_device::coco_megamini_device(const machine_config &config, const char *tag, device_t *owner, u32 clock)
++ : coco_multipak_device(config, COCO_MEGAMINI, tag, owner, clock), m_opl(*this, "opl")
++{
++}
++
++void coco_megamini_device::device_add_mconfig(machine_config &config)
++{
++ coco_multipak_device::device_add_mconfig(config);
++ SPEAKER(config, "opl_left").front_left();
++ SPEAKER(config, "opl_right").front_right();
++ YMF262(config, m_opl, XTAL(14'318'181));
++ m_opl->add_route(0, "opl_left", 0.5);
++ m_opl->add_route(1, "opl_right", 0.5);
++ m_opl->add_route(2, "opl_left", 0.5);
++ m_opl->add_route(3, "opl_right", 0.5);
++}
++
++void coco_megamini_device::device_start()
++{
++ coco_multipak_device::device_start();
++ save_item(NAME(m_extended));
++}
++
++void coco_megamini_device::device_reset()
++{
++ coco_multipak_device::device_reset();
++ // Unlike the original MPI, all four bits of each selector are significant.
++ set_select((ioport(SWITCH_CONFIG_TAG)->read() & 3) * 0x11);
++ m_extended = 0;
++}
++
++u8 coco_megamini_device::scs_read(offs_t offset)
++{
++ const u8 selected = m_select & 0x0f;
++ if (selected < 4)
++  return coco_multipak_device::scs_read(offset);
++ if (selected == 4)
++ {
++  if (offset == 0x10) return m_opl->read(0);
++  if (offset == 0x14 && !machine().side_effects_disabled()) m_opl->reset();
++ }
++ if (selected == 15 && offset == 2) return m_extended;
++ return 0xff;
++}
++
++void coco_megamini_device::scs_write(offs_t offset, u8 data)
++{
++ const u8 selected = m_select & 0x0f;
++ if (selected < 4)
++  coco_multipak_device::scs_write(offset, data);
++ else if (selected == 4)
++ {
++  if (offset >= 0x10 && offset <= 0x13) m_opl->write(offset - 0x10, data);
++  else if (offset == 0x14) m_opl->reset();
++ }
++ else if (selected == 15 && offset == 2) m_extended = data;
++}
++
+ //-------------------------------------------------
+ //  device_start - device-specific startup
+ //-------------------------------------------------
+@@ -317,7 +396,7 @@ void coco_multipak_device::device_reset()
+ INPUT_CHANGED_MEMBER( coco_multipak_device::switch_changed )
+ {
+ 	if (m_block == 0)
+-		set_select(MULTI_SLOT_LOOKUP[newval]);
++		set_select(type() == COCO_MEGAMINI ? (newval & 3) * 0x11 : MULTI_SLOT_LOOKUP[newval]);
+ }
+ 
+ 
+diff --git a/src/devices/bus/coco/coco_multi.h b/src/devices/bus/coco/coco_multi.h
+index f4f3ea23..b0fa5469 100644
+--- a/src/devices/bus/coco/coco_multi.h
++++ b/src/devices/bus/coco/coco_multi.h
+@@ -8,6 +8,7 @@
+ #include "cococart.h"
+ 
+ // device type definition
++DECLARE_DEVICE_TYPE(COCO_MEGAMINI, device_cococart_interface)
+ DECLARE_DEVICE_TYPE(COCO_MULTIPAK, device_cococart_interface)
+ DECLARE_DEVICE_TYPE(DRAGON_MULTIPAK, device_cococart_interface)
+ 
+diff --git a/src/devices/bus/coco/cococart.cpp b/src/devices/bus/coco/cococart.cpp
+index 0e15bc9b..99be2012 100644
+--- a/src/devices/bus/coco/cococart.cpp
++++ b/src/devices/bus/coco/cococart.cpp
+@@ -873,6 +873,7 @@ void coco_cart_add_multi_pak(device_slot_interface &device)
+ {
+ 	// and the Multi-Pak itself is optional because they cannot be daisy chained
+ 	device.option_add("multi", COCO_MULTIPAK);
++	device.option_add("megamini", COCO_MEGAMINI);
+ }
+ 
+ 

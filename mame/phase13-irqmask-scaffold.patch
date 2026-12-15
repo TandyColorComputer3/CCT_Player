@@ -1,0 +1,45 @@
+--- a/src/devices/bus/coco/coco_multi.cpp
++++ b/src/devices/bus/coco/coco_multi.cpp
+@@ -163,6 +163,10 @@
+ private:
+  required_device<ymf262_device> m_opl;
+  u8 m_extended = 0;
++ // Phase 13 register-only experiment: FF40 mask read/write is documented.
++ // Reset-to-zero is an unverified assumption; this scaffold does NOT route
++ // interrupts or model the undetermined FF43-FF45 timer behavior.
++ u8 m_irq_mask = 0;
+ };
+ 
+ // ======================> dragon_multipak_device
+@@ -322,6 +326,7 @@
+ {
+  coco_multipak_device::device_start();
+  save_item(NAME(m_extended));
++ save_item(NAME(m_irq_mask));
+ }
+ 
+ void coco_megamini_device::device_reset()
+@@ -330,6 +335,7 @@
+  // Unlike the original MPI, all four bits of each selector are significant.
+  set_select((ioport(SWITCH_CONFIG_TAG)->read() & 3) * 0x11);
+  m_extended = 0;
++ m_irq_mask = 0; // Experimental assumption: power-on mask is not specified.
+ }
+ 
+ u8 coco_megamini_device::scs_read(offs_t offset)
+@@ -342,6 +348,7 @@
+   if (offset == 0x10) return m_opl->read(0);
+   if (offset == 0x14 && !machine().side_effects_disabled()) m_opl->reset();
+  }
++ if (selected == 15 && offset == 0) return m_irq_mask;
+  if (selected == 15 && offset == 2) return m_extended;
+  return 0xff;
+ }
+@@ -356,6 +363,7 @@
+   if (offset >= 0x10 && offset <= 0x13) m_opl->write(offset - 0x10, data);
+   else if (offset == 0x14) m_opl->reset();
+  }
++ else if (selected == 15 && offset == 0) m_irq_mask = data;
+  else if (selected == 15 && offset == 2) m_extended = data;
+ }
+ 

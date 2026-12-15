@@ -1,0 +1,14 @@
+--- a/src/frontend/mame/luaengine.cpp
++++ b/src/frontend/mame/luaengine.cpp
+@@ -1578,6 +1578,11 @@
+ 	device_type["owner"] = sol::property(&device_t::owner);
+ 	device_type["configured"] = sol::property(&device_t::configured);
+ 	device_type["started"] = sol::property(&device_t::started);
++	// Read-only diagnostic counter; same CPU execute interface timebase.
++	device_type["phase4_total_cycles"] = sol::property([] (device_t &dev) -> u64 {
++		device_execute_interface *exec = nullptr;
++		return dev.interface(exec) ? exec->total_cycles() : 0;
++	});
+ 	device_type["debug"] = sol::property(
+ 			[] (device_t &dev, sol::this_state s) -> sol::object
+ 			{
