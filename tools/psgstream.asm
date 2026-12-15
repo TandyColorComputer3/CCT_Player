@@ -16,8 +16,20 @@
 ; owning SCF path can help with deferred writes between callbacks.
 ; OPL_PRIME adds SetStat $8B for tick-zero setup before Start.
 ; OPL_ASSIST adds SetStat $8C for due writes during the final drain.
+; OPL_QUIET arms our VIRQ packet for the next committed deadline.
 ; No OS calls, process pointers, allocation, parser or wait in IRQ context.
 ; Separate module; the original PSGQueue remains eight writes/tick.
+        ifdef OPL_QUIET
+        ifndef OPL_PAGED
+        error Quiet countdown needs the private paged service
+        endc
+        ifndef OPL_DENSE
+        error Quiet countdown requires the dense IRQ consumer
+        endc
+        ifdef OPL_DEADLINE_DIAG
+        error Quiet countdown preloads Ticks while waiting
+        endc
+        endc
         ifndef IRQ_BUDGET
 IRQ_BUDGET equ 16
         endc
@@ -352,8 +364,17 @@ PairNotSelected
         orcc #$50
         ldd #$ffff          ; first serviced callback establishes tick zero
         std Ticks,u
+        ifdef OPL_QUIET
+        ; System Start, U=owner storage, saved CC above. A stopped worker
+        ; may leave a long rest in this same packet. Arm the next clock
+        ; before publishing State=1. D goes from -1 to 1, no OS call.
+        negd
+        std Packet+Vi.Cnt,u
+        stb State,u
+        else
         lda #1
         sta State,u
+        endc
         puls cc
 OK      clrb
         rts
@@ -666,6 +687,9 @@ AppendInvalid
         endc
 ; Atomic status snapshot: <=4 data word accesses plus register-frame stores.
 GetStat
+        ; OPL_Call exposes only Status (B=0). Omit the unreachable SCF
+        ; diagnostics in this experiment to stay within the same ten pages.
+        ifndef OPL_QUIET
         cmpa #$80
         beq Status
         ifdef OPL_DEADLINE_DIAG
@@ -685,6 +709,7 @@ GetStat
         std R$X,y
         ldd Unders,u
         bra StoreY
+        endc
 Status  ldy PD.RGS,y
         pshs cc
         orcc #$50

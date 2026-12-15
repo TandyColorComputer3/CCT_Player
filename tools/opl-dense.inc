@@ -96,6 +96,9 @@ OPL_IRQFull
         puls cc
         bra Budget
 OPL_IRQWait
+        ifdef OPL_QUIET
+        bsr OPL_ArmQuiet
+        endc
         bsr OPL_IRQSave
         pulsw
         puls cc
@@ -104,3 +107,21 @@ OPL_IRQSave
         stx CacheNext,u
         stw Count,u
         rts
+
+        ifdef OPL_QUIET
+; IRQ or masked system assist. D=current tick minus the first future
+; deadline at X, U=driver. Only D/CC change. Clock already reloaded
+; Vi.Cnt from Vi.Rst=1. Replace just this countdown, never its reload.
+; The producer can only append behind X. Both callers leave Deferred
+; clear before unmasking, so no other consumer can advance the head.
+; At tick 10, due 14, arm four and seed 13. IRQ increments to 14 on
+; wake, including across $FFFF. Ticks is private until then. No loops
+; or OS calls. Stop mutes directly. Start resets both words.
+OPL_ArmQuiet
+        negd
+        std Packet+Vi.Cnt,u
+        ldd ,x
+        decd
+        std Ticks,u
+        rts
+        endc

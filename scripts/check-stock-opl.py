@@ -50,7 +50,7 @@ def check_track(start, stop, snapshot, directory):
                      if start <= float(r["time"]) < stop]
         require(len(ticks) >= 2, "no callback intervals")
         gap = max(b-a for a, b in zip(ticks, ticks[1:]))
-        interval = "largest callback gap"
+        interval = "longest callback interval including rests" if quiet else "largest callback gap"
         print(f"{snapshot} peak from first write {data['max_relative_lateness_ms']:.2f} ms, "
               f"{interval} {gap*1000:.2f} ms, "
               f"last write to mute {data['last_write_to_mute_ms']:.2f} ms")
@@ -139,6 +139,12 @@ for suffix in ("svc", "irq"):
     require(capture("before", suffix) == capture("final", suffix), f"{suffix} left installed")
 if args.timing:
     listing = (run / "oplstream.lst").read_text()
+    quiet = "[ G] OPL_ArmQuiet " in listing
+    if quiet:
+        # The maximum time between callbacks includes intentional rests.
+        # Check all serviced ticks independently against the armed packet.
+        subprocess.run([sys.executable, Path(__file__).with_name("check-opl-polling.py"), run],
+                       check=True)
     layout = re.findall(r"PAGED base/entry/bytes\s+(\d+)\s+\d+\s+(\d+)", log)
     require(layout and all(9*256 < int(size) <= 10*256 and
                            0x2000 <= int(base) <= 0x4000-10*256 for base, size in layout),

@@ -77,6 +77,10 @@ case "$dense:$budget" in
 esac
 queue=(--define=OPL_DRIVER "--define=IRQ_BUDGET=$budget")
 if [[ $dense == 1 ]]; then queue+=(--define=OPL_DENSE); fi
+if [[ ${OWNER_QUIET:-0} == 1 ]]; then
+  [[ $dense == 1 ]] || exit 2
+  queue+=(--define=OPL_QUIET)
+fi
 if [[ $timing != nominal ]]; then
   opl+=(--define=OPL_MEASURED_NTSC)
 fi

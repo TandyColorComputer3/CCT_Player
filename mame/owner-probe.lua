@@ -116,6 +116,7 @@ for name,hex in file('oplstream.lst'):gmatch('%[ G%] ([%w_]+)%s+(%x+)') do
 end
 local mapped,irqStart
 local trace
+local polling
 local mapStart,maxWindow=0,0
 local copies,errors,irqCount,maxRun,maxEnd=0,0,0,0,0
 local assisted,locked,maxAssist=0,0,0
@@ -141,6 +142,7 @@ local function watchDriver(base)
             callback(cpu.state.U.value)
         end)
     end
+    if polling then polling.watch(base,hook) end
     if symbols.OPL_AssistLocked then
         hook('OPL_AssistLocked',function() locked=now() end)
         hook('OPL_AssistRelease',function()
@@ -237,6 +239,10 @@ local function watchOpen()
 end
 local function install()
     if symbols.OPL_Call then watchOpen() end
+    if symbols.OPL_ArmQuiet or os.getenv('OWNER_POLL')=='1' then
+        assert(symbols.OPL_Call,'poll trace requires the paged service')
+        polling=dofile('mame/owner-poll.lua')(out,cpu,mem,regs,byte,word,now,taps,symbols,serviceEntry)
+    end
     assert(word(0xf000)==0x87cd and word(0xf002)==3805 and word(0xfeda)==0x9d89 and byte(0xfedc)==0xbe)
     assert(byte(0xf82e)==0xec and byte(0xf87e)==0x35)
     for _,addr in ipairs({0xff7f,0xff50,0xff51,0xff52,0xff53,0xff41,0xff5e,0xff5f}) do
@@ -390,6 +396,7 @@ emu.register_frame_done(function()
         snapshot('final')
         bus:close()
         service:close()
+        if polling then polling.close() end
         print('COPIES/errors',copies,errors+(mapped and 1 or 0))
         print('MAX map pair us',maxWindow)
         print('ASSIST writes/max body us',assisted,maxAssist)

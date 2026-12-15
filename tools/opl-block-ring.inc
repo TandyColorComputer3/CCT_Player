@@ -321,7 +321,16 @@ OPL_AssistLocked
         lbsr RingPeek
         ldd Ticks,u
         subd ,x
+        ifdef OPL_QUIET
+        ; When assist has caught up, avoid waking IRQ just to discover
+        ; the rest. The same saved CC protects this and clearing Deferred.
+        bpl OPL_AssistReady
+        lbsr OPL_ArmQuiet
+        bra OPL_AssistDone
+OPL_AssistReady
+        else
         bmi OPL_AssistDone
+        endc
         lda 4,x
         cmpa #1
         bhi OPL_AssistDone
