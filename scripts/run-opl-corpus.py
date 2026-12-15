@@ -52,4 +52,3 @@ for source,meta in zip(tracks,items):
     report.update(track=source.name,mame_exit=run.returncode,sha256=meta['sha256'])
     results.append(report);(output/'results.json').write_text(json.dumps(results,indent=2)+'\n')
     print(source.name, 'PASS' if report.get('complete_ordered') and run.returncode==0 else 'FAIL',flush=True)
-
