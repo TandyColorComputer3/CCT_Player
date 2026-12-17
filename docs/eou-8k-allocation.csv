@@ -1,0 +1,10 @@
+run,workload,disk_command,allocated_by_player_or_holder,returned_by_player_or_holder,reads,writes,replay_writes,first_module_block_hex,duplicate_block_hex,duplicate_marker_after_cleanup,settled_extra_block_hex,final_extra_block_hex
+low,holder,path,48,48,10,,,51,53,0,,
+high,holder,path,126,126,10,,,9F,A1,1,A1,A1
+named,holder,CMDS,126,126,10,,,9F,,,,
+chx,holder,chx,126,126,10,,,9F,,,,
+byload,holder,load,126,126,10,,,A1,,,,
+doublePath,player,path,126,126,6400,263720,13,A1,A2,1,A2,A2
+doubleName,player,CMDS,126,126,6400,263720,13,A1,,,,
+doubleChx,player,chx,126,126,6400,263720,13,A1,,,,
+doubleLoad,player,load,126,126,6400,263720,13,A2,,,,

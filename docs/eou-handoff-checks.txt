@@ -1,0 +1,50 @@
+PASS probe  1 expected 237, 3 completions, 3200 reads, restored maps
+PASS control  1 expected 237, 2 completions, 3200 reads, restored maps
+PASS collect  0 expected 237, 9 completions, 3200 reads, restored maps
+PASS repeat  0 expected 237, 9 completions, 3200 reads, restored maps
+PASS waited  0 expected 237, 9 completions, 3200 reads, restored maps
+PASS shifted  0 expected 237, 9 completions, 3200 reads, restored maps
+probe 3 39 13
+control 2 26 13
+collect 9 117 13
+repeat 9 117 13
+waited 9 117 13
+shifted 9 117 13
+PASS launch  2 attachment attempts, 95.647 s to fill, 2123/3200 reads during playback, replay and snapshots checked
+PASS later  5 attachment attempts, 97.959 s to fill, 1943/3200 reads during playback, replay and snapshots checked
+PASS last  1 attachment attempts, 97.741 s to fill, 1841/3200 reads during playback, replay and snapshots checked
+PASS dense  2 attachment attempts, 85.807 s to fill, 2198/3200 reads during playback, replay and snapshots checked
+launch  98077 ordered writes, 8106 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+  8106 attacks, 1 over 100 ms, peak 107.508 ms at write 661 (score 0.192834 s)
+  deadline 12, writes 549..661, batches [22, 22, 22, 22, 22, 3], first to last IRQ 83.439 ms
+later  98077 ordered writes, 8106 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+  8106 attacks, 1 over 100 ms, peak 107.511 ms at write 661 (score 0.192834 s)
+  deadline 12, writes 549..661, batches [22, 22, 22, 22, 22, 3], first to last IRQ 83.441 ms
+last  98077 ordered writes, 8106 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+  8106 attacks, 1 over 100 ms, peak 107.508 ms at write 661 (score 0.192834 s)
+  deadline 12, writes 549..661, batches [22, 22, 22, 22, 22, 3], first to last IRQ 83.441 ms
+dense  131860 ordered writes, 0 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+PASS double22  263720 ordered writes, 6165/6400 reads during playback, 141 refills, minimum 23 ready at publication
+  peak 51.376 ms at 90.000 s (write 33026), p95 33.302 ms, earliest -50.882 ms, max callback 2.659 ms, writes per burst → callbacks {61: 3, 86: 4, 25: 2}
+dirs PASS 520 ordered writes, 40.885733 seconds, 13 replay writes, maps and boot match
+cancel PASS 233 ordered writes, 17.628615 seconds, 13 replay writes, maps and boot match
+PASS identical resident playback code 1181 bytes
+collect 14 retries, last background claim 441.5041782
+collect PASS boot, modules, widgets, final maps, DAT
+repeat 14 retries, last background claim 441.5041782
+repeat PASS boot, modules, widgets, final maps, DAT
+waited 13 retries, last background claim 383.8514017
+waited PASS boot, modules, widgets, final maps, DAT
+shifted 12 retries, last background claim 430.3371429
+shifted PASS boot, modules, widgets, final maps, DAT
+probe PASS boot, modules, widgets, final maps, DAT
+control PASS boot, modules, widgets, final maps, DAT
+launch PASS boot, modules, widgets, final maps, DAT
+dense PASS boot, modules, widgets, final maps, DAT
+later PASS boot, modules, widgets, final maps, DAT
+last PASS boot, modules, widgets, final maps, DAT
+double22 PASS boot, modules, widgets, final maps, DAT
+cancel PASS boot, modules, widgets, final maps, DAT
+dirs PASS boot, modules, widgets, final maps, DAT
+unclaimed PASS boot, modules, widgets, final maps, DAT
+../contrib-handoff-fault/shortage PASS boot, modules, widgets, final maps, DAT

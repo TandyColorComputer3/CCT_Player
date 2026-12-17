@@ -1,5 +1,7 @@
 # Lessons learned from the CCT Player EOU port
 
+**December 17, 2026.** [Build and verify the stock EOU checkpoint](EOU-CHECKPOINT.md). A song can finish even when the disk reader fails. Check both jobs and compare the final system tables. The [startup change](EOU-READER-207.md) let both finish in the previously failing MAME schedule. Physical verification remains open.
+
 **December 14, 2026.** CoCoPSG and GMC demonstrated background playback during ordinary Shell work in MAME. The [stock EOU experiment](OPL-STOCK-BOOT.md) completed both dense OPL tracks with GShell, Calculator, Calendar and directory access in MAME. The [low placement experiment](OPL-STOCK-BOOT.md#fresh-launch-after-eof) also passed a fresh launch after teardown with both widgets open. The [dense timing test](OPL-DENSE-TIMING.md#results) reduced peak lateness after key-on from 104 to 58 ms and 68 to 46 ms. The [34 ms callback gap](OPL-CALLBACK-GAP.md) remains when MAME skips a bottom border during the GShell-to-text switch. On a physical CoCo the operator heard the earlier OPL parity song in foreground and background and reported error 207 when launching Calculator or Calendar during playback. [CoCoPSG results](IRQ-PLAYER-HARDENING.md#final-measured-results) · [GMC results](GMC-IRQ-INTEGRATION.md#live-mame-results) · [Earlier OPL streaming limits](OPL3-IRQ-INTEGRATION.md#gshell-launch-during-doom-playback-2026-11-10) · [Physical observations](OPL-PARITY-SONG.md#physical-beforeafter-diagnostic)
 
 ## From the original player to background playback
