@@ -1,0 +1,163 @@
+diff --git a/cctsound.asm b/cctsound.asm
+--- a/cctsound.asm
++++ b/cctsound.asm
+@@ -21,7 +21,7 @@
+ ; One player owns this storage. Only Publish moves Tail. Only IRQ
+ ; moves Head. A record is deadline (2), operation (1), register:value (2).
+ Banks       equ 24           ; up to 38,400 writes, allocated as needed
+-Budget      equ 17           ; limit the work per clock interrupt
++Budget      equ 22           ; limit the work per clock interrupt
+ Window      equ $A000        ; system task slot 5, used only during Copy
+       org 0
+ Packet      rmb Vi.PkSz
+@@ -371,8 +371,11 @@
+ ; return carry clear to acknowledge our packet. Each pass handles at most
+ ; Budget records in file order. Late writes stay at the head for next tick.
+ ; No parsing, memory allocation, sleeping or system calls in this routine.
+-; 17 writes kept a 61-write burst below 2.7 ms per pass on an emulated
+-; NTSC HD6309 at 1.78 MHz. A larger budget delays keyboard and disk service.
++; At 17 writes per tick, the last of 86 simultaneous writes needed
++; a sixth tick. With 22 we finish in four. Keep this work bounded
++; so the keyboard and disk drivers also get their turn. In HD6309
++; MAME at 1.78 MHz, the longest pass in the 12-minute OPL test took
++; 2.678 ms. A separate last group of 21 writes plus mute took 3.096 ms.
+ ; End and starvation add one fixed mute sequence before we return.
+ IRQ   lda #$80
+       sta Packet+Vi.Stat,U
+@@ -412,16 +415,19 @@
+       beq Due
+       lbpl Later
+ Due
++      ; In cct.d the four chip operations precede End and Gap. Test
++      ; once for a write, the common case in a burst of OPL commands.
+       lda 2,X
+       cmpa #CCT_End
+-      lbeq Complete
+-      cmpa #CCT_Gap
+-      beq Advance
++      blo PlayNote
++      beq Complete
++      bra Advance             ; CCT_Gap uses one record without a write
++PlayNote
+       lbsr WriteChip
+ Advance
+       leax CCT_Record,X
+       dec Limit,U
+-      lbne Next
++      bne Next
+ 
+       bra SaveEvent
+ 
+@@ -458,8 +464,11 @@
+ ; D scratch, U preserved. Follow F$Move. Save the system DAT byte for
+ ; slot 5 and restore it before touching the stack, which may be there.
+ ; Init checked the location of this code and its data before registration.
+-; CopyPair moves 20 words. The mapping lasted 273 us in HD6309 MAME.
+-; Do not increase the group size without checking disk interrupt latency.
++; Two five-byte records make five words. Copy those together so we
++; check the end of the cache four times instead of twenty. This saves
++; time with interrupts masked without mapping more data per visit.
++; Slot 5 was borrowed for 184 us instead of 273 us in HD6309 MAME.
++; Keep eight records per visit and restore the slot before any call.
+ Copy  ldx >D.SysDAT
+       lda 11,X
+       sta SystemBlock,U
+@@ -471,6 +480,14 @@
+ Mapped
+       stb >$FFA5
+ CopyPair
++      ldd ,X++
++      std ,Y++
++      ldd ,X++
++      std ,Y++
++      ldd ,X++
++      std ,Y++
++      ldd ,X++
++      std ,Y++
+       ldd ,X++
+       std ,Y++
+       cmpy CacheLimit,U
+@@ -508,13 +525,16 @@
+       ora Slot,U
+       sta >mpi_reg
+       rts
++; Prepare already checked Chip. Both OPL banks share one device,
++; so test for it first and use the record to choose the bank.
++; IRQ only. X points to the record, U to our data. Save the live slot
++; in B through the port writes. Restore it before returning. D and
++; flags change. X, Y, U and the interrupt masks are preserved.
+ WriteChip
+       bsr SelectSlot
+       lda Chip,U
+-      cmpa #CCT_PSG
+-      beq WritePSG
+-      cmpa #CCT_GMC
+-      beq WriteGMC
++      cmpa #CCT_OPL0
++      bne WriteCart
+       lda 2,X
+       cmpa #CCT_OPL1
+       beq BankOne
+@@ -531,6 +551,9 @@
+       lda 4,X
+       sta >ymf_data_1
+       bra Restore
++WriteCart
++      cmpa #CCT_GMC
++      beq WriteGMC
+ WritePSG
+       lda 3,X
+       sta >psg_ym_reg_select
+diff --git a/MULTITASKING.md b/MULTITASKING.md
+--- a/MULTITASKING.md
++++ b/MULTITASKING.md
+@@ -129,10 +129,10 @@
+    hands it to the clock. Playback starts at the end marker or after
+    24 full blocks. The price of disk tolerance is more startup time
+    and up to 192 KiB of ordinary RAM in addition to the song.
+-6. [IRQ](cctsound.asm#L377) checks the head deadline. If it is five
++6. [IRQ](cctsound.asm#L380) checks the head deadline. If it is five
+    ticks away, Clock counts down five ticks on our private packet.
+-   [Copy](cctsound.asm#L463) fetches eight records at a time, restoring
+-   system slot 5 before using the stack. [WriteChip](cctsound.asm#L511)
++   [Copy](cctsound.asm#L472) fetches eight records at a time, restoring
++   system slot 5 before using the stack. [WriteChip](cctsound.asm#L533)
+    returns the live MPI selection after each write so a floppy can use
+    its slot. A late burst continues in order on the next tick.
+ 
+@@ -181,17 +181,25 @@
+ 
+ In a six-minute OPL3 test, another process opened a file, read
+ 256 bytes and closed it 3,200 times without sleeping. All 131,860
+-writes reached the chip in order in 359.998 s. A twelve-minute run
++writes reached the chip in order in 359.997 s. A twelve-minute run
+ with 6,400 reads delivered all 263,720 writes. Timing within a burst
+-is still limited to 17 records per interrupt. Expect some late writes,
+-especially when the decoder has little time to run. Error 246 still
+-protects against a genuinely empty queue.
+-
+-One cleanup check remains open. When the disk program was first
+-loaded during the twelve-minute song, one extra physical block stayed
+-marked after exit. The same effect occurred with a sleeping memory
+-holder and no player. Preloading the disk program avoided it. The
+-player must only free its own allocations.
++still depends on how many writes share a deadline. At one point 86
++writes were due together. With a limit of 17 per interrupt, five
++passes sent 85 writes and the last write needed a sixth pass. At 22
++per interrupt, four passes send 22, 22, 22 and 20. Peak lateness in
++that test fell from 82 to 51 ms. Real music can have larger bursts.
++
++The driver now checks the end of the eight-record cache once per
++pair of records and tests for OPL first. Raising the limit alone
++can keep other devices waiting too long. On the emulated
++HD6309 the longest callback in the twelve-minute run took 2.678 ms.
++A separate test with 21 final writes and immediate mute took 3.096 ms.
++Error 246 still protects against a genuinely empty queue.
++
++On this EOU build, launching the disk utility by full path could
++leave a temporary copy marked in use even without the player. Loading
++the utility once and invoking it by name avoided the duplicate load.
++The player must only free its own allocations.
+ 
+ Physical hardware, PAL timing, 6809 and 512 KiB remain unverified.
+ Check real disk and MPI operation, note spacing, quiet stops and

@@ -1,0 +1,828 @@
+diff --git a/MULTITASKING.md b/MULTITASKING.md
+index 03bbde6..d69575d 100644
+--- a/MULTITASKING.md
++++ b/MULTITASKING.md
+@@ -35,7 +35,7 @@ cctplay /h1/split.vgm
+ ```
+ 
+ The example below makes that song. Use your usual execution directory
+-for normal use. [CCT_OPEN_SOUND](cct_os9.asm#L1739) loads `cctsound`
++for normal use. [CCT_OPEN_SOUND](cct_os9.asm#L1735) loads `cctsound`
+ on demand. It contains a driver and the [/cctq descriptor](cctq.asm).
+ Bundling the driver with the larger program required a second system
+ mapping and returned error 237 on stock EOU. The separate file keeps
+@@ -43,6 +43,37 @@ one player command. No manual preload, Startup edit or OS9Boot change
+ is needed. To roll back, let playback finish, exit the test Shell and
+ use the original executable.
+ 
++## Why close the sound path before playing?
++
++Open GShell, Calculator and Calendar. Start a song with `&` from a
++Shell window. Run `dir /h1` twice while it plays, then play another
++song without closing either widget. This checks two different limits.
++
++* **207 during DIR.** Keeping the driver linked uses a whole 8 KiB
++  slot in the system address space. On stock EOU the two remaining
++  256-byte pages go to Shell. DIR cannot get even its first page.
++* **237 on restart.** A driver needs a complete slot each time it
++  loads. If a widget opened during playback holds even one page there,
++  the next launch can fail despite plenty of free physical RAM.
++
++Follow [CCT_OPEN_SOUND](cct_os9.asm#L1735) into [Install](cctinstall.inc#L29).
++SCF installs a one-page entry for this process using `F$SSvc`. The
++player closes `/cctq` immediately. Its own `F$Load` link still holds
++the driver bytes. [Load](cctinstall.inc#L145) asks for 32 pages and
++immediately returns the upper 27. The desktop can keep using high
++pages while [Playback](cctsound.asm#L61) and its data use five lower
++pages. `F$Move` copies the code once, before the clock starts.
++
++```text
++Setup      load → open /cctq → install entry → close /cctq
++           copy playback code → register clock → release load link
++Playing    player → entry → Playback          Clock → IRQ
++Exit       mute → free queue → remove clock → free code and entry
++```
++
++The two dispatch entries for user extension `$7E` must both be free.
++Keep the program and its companion together as a matched pair.
++
+ ## Follow one block
+ 
+ Start at `VGM_LOADER_NEXT_BLOCK` in [cct_os9.asm](cct_os9.asm). The VGM
+@@ -93,55 +124,57 @@ allocated to avoid handing another process memory that is still mapped.
+    After another 335 the total is 735 and the next write also goes to
+    tick 1, in order. One more sample completes the tick. Only the
+    deadline rounds up. Rounding the waits would take two ticks.
+-5. [Borrow](cctsound.asm#L308) lends the player one 8 KiB block at a
+-   time. The player unmaps it before [Publish](cctsound.asm#L336)
++5. [Borrow](cctsound.asm#L292) lends the player one 8 KiB block at a
++   time. The player unmaps it before [Publish](cctsound.asm#L319)
+    hands it to the clock. Playback starts at the end marker or after
+    24 full blocks. The price of disk tolerance is more startup time
+    and up to 192 KiB of ordinary RAM in addition to the song.
+-6. [IRQ](cctsound.asm#L394) checks the head deadline. If it is five
++6. [IRQ](cctsound.asm#L377) checks the head deadline. If it is five
+    ticks away, Clock counts down five ticks on our private packet.
+-   [Copy](cctsound.asm#L480) fetches eight records at a time, restoring
+-   system slot 5 before using the stack. [WriteChip](cctsound.asm#L528)
++   [Copy](cctsound.asm#L463) fetches eight records at a time, restoring
++   system slot 5 before using the stack. [WriteChip](cctsound.asm#L511)
+    returns the live MPI selection after each write so a floppy can use
+    its slot. A late burst continues in order on the next tick.
+ 
+ ## Who stops the music?
+ 
+-[CCT_FINISH](cct_os9.asm#L1676) waits for the last rest and the driver's
++[CCT_FINISH](cct_os9.asm#L1674) waits for the last rest and the driver's
+ mute before advancing the playlist. BREAK or an external `S$Intrpt`
+ cancels the remaining music. The driver silences the chip and restores
+ the audio bit and any saved PSG control. The player releases the song
+-blocks. [Close](cctsound.asm#L198) releases the queue and the final
+-detach removes the timer and poll entry. A second player gets error
+-250 before it can reset the chip. An empty running queue mutes and
+-reports error 246. In the exceptional case of a failed unmap, the
+-associated block stays allocated to prevent unsafe reuse.
++blocks. [Release](cctinstall.inc#L201) calls [Shutdown](cctsound.asm#L81)
++to free the queue and remove the timer and poll entry before returning
++the pages. A concurrent launch can fail with 237 before it reaches
++the ownership check. The first player keeps the chip. An empty running
++queue mutes and reports error 246. In the exceptional case of a failed
++unmap, the associated block stays allocated to prevent unsafe reuse.
+ 
+ On EOU, keyboard BREAK can leave a character for Shell. Only on
+ `S$Abort` does the exit path check the keyboard and read one byte if
+ exactly one is ready. Use `S$Intrpt` for an external stop to skip this.
+ The process must stay alive during playback. Running with `&` gives
+-Shell the prompt. Exiting a separate interface is still future work.
++Shell the prompt. Use BREAK or `S$Intrpt` to stop playback. A forced
++kill bypasses the player's cleanup. With the installer path closed,
++IOMan cannot automatically remove the service. A reboot may be needed.
+ 
+ ## Timing and limits
+ 
+-In patched Mega Mini MAME 0.289 on NTSC HD6309, 2 MiB and stock EOU
+-1.0.1, another process opened a file, read 256 bytes and closed it
+-920 times without sleeping. Measured from the first register write to
+-mute, a 40.884 s OPL2 test took 40.886 s. All 520 writes arrived in
+-order. The 40 half-second key presses lasted 483–499 ms.
+-
+-The same workload with 61 simultaneous OPL3 writes every sixth of a
+-second delivered all 32,965 writes. A 90 s track took 90.017 s.
+-Individual writes were up to 67 ms late relative to the first write.
+-A 17-record budget kept the measured IRQ body under 2.7 ms during
+-that run. Raising it can delay other devices. Clock cannot recover
+-ticks lost while interrupts are blocked. Disk activity can still delay
+-starting a song, responding to BREAK or refilling a long track.
+-
+-Physical hardware, GShell with both widgets on this build, PAL timing,
+-6809 and 512 KiB remain unverified. Check real disk and MPI operation,
+-note spacing, quiet stops and immediate restart before release.
++On patched Mega Mini MAME 0.289, NTSC HD6309, 2 MiB and stock EOU
++1.0.1, both listings worked on two cold boots with both widgets open.
++All 520 OPL2 writes arrived in order in 40.886 s against 40.884 s
++expected. Restart also worked when the desktop opened during playback.
++
++**Continuous reads remain a release blocker.** A six-minute dense OPL3
++test delivered all 131,860 writes with no disk job. With a second
++process repeatedly opening a file, reading 256 bytes and closing it,
++the queue ran dry after about 3½ minutes. The disk job finished all
++3,200 reads. A 17-record limit bounds each interrupt but cannot make
++up for time the decoder loses while waiting to run. The exact cause
++of the slower refills is still under investigation.
++
++Physical hardware, PAL timing, 6809 and 512 KiB remain unverified.
++Check real disk and MPI operation, note spacing, quiet stops and
++immediate restart before release.
+ 
+ ## Try a command split across two blocks
+ 
+diff --git a/cct.d b/cct.d
+index 03cc71b..470d708 100644
+--- a/cct.d
++++ b/cct.d
+@@ -1,12 +1,18 @@
++; One temporary user extension. /cctq accepts only CCT_Install.
++CCT_Service    equ   $7E
++CCT_Install    equ   $8D
++CCT_Start      equ   $FC
++CCT_FreeSound  equ   $FF
++
+ ; One music record, in 6809 byte order
+ ;
+ ; Bytes 0..1 are the deadline, 2 selects the chip or marker, 3..4 are
+-; register and value (GMC uses byte 4). No process addresses cross the path.
++; register and value (GMC uses byte 4). No process pointers reach IRQ.
+ ; 1,600 records fit even at $E000 without touching I/O at $FF00.
+ CCT_Record     equ   5
+ CCT_Bytes      equ   1600*CCT_Record
+-CCT_Borrow     equ   $81      ; GetStat returns X = physical block to fill
+-CCT_Publish    equ   $88      ; SetStat X = 1 for the last block, else 0
++CCT_Borrow     equ   $81      ; returns X = physical block to fill
++CCT_Publish    equ   $88      ; X = 1 for the last block, else 0
+ CCT_OPL0       equ   $80
+ CCT_OPL1       equ   $81
+ CCT_GMC        equ   $82
+@@ -15,7 +21,7 @@ CCT_End        equ   $84      ; silence at the final deadline
+ CCT_Gap        equ   $85      ; advance across a long rest without a write
+ CCT_Prepare    equ   $86      ; X = slot:chip, Y = Mega Mini present:PSG clock
+ CCT_Stop       equ   $87      ; X = 0, or 1 if queue unmap failed
+-CCT_Status     equ   $80      ; GetStat returns X = state
++CCT_Status     equ   $80      ; returns X = state
+ CCT_Idle       equ   0
+ CCT_Filling    equ   1
+ CCT_Running    equ   2
+diff --git a/cct_os9.asm b/cct_os9.asm
+index 2e59509..e896d6b 100644
+--- a/cct_os9.asm
++++ b/cct_os9.asm
+@@ -48,7 +48,7 @@ START_MODULE
+ uRegImage         RMB   2
+ prevMPI 		RMB 	1
+ playSlot          RMB   1     ; low nibble for the current chip
+-soundPath         RMB   1     ; $FF until /cctq is ours
++soundOwned        RMB   1     ; nonzero while we own the service
+ soundError        RMB   1
+ songTick          RMB   2     ; completed ticks since track start, modulo 65536
+ samplesLeft       RMB   2     ; 0 to SamplesPerTick-1
+@@ -306,6 +306,7 @@ START_EXEC
+       sta 	<playlistFlag
+       sta   <mappedBlock
+       sta   <soundError
++      sta   <soundOwned
+       sta   <mapError
+       sta   <playError
+       sta   <playError+1
+@@ -315,7 +316,6 @@ START_EXEC
+       lda  	#1
+       sta 	<mpiPSG  		; default for cocoPSG cart in slot 2 (1)
+       lda   #$FF
+-      sta   <soundPath
+       sta   <playlistFilePath
+       sta   <songFilePath
+ 
+@@ -426,11 +426,11 @@ PARAMS_NO_MORE
+ 	cmpa 	#C$CR 
+ 	lbeq 	NO_FILENAME_ERROR_EXIT
+ *******************************************************************************
+-* Claim the sound path before probing
++* Claim the sound service before probing
+ *
+ * Help and option parsing need no driver. Once we have a file name,
+-* open /cctq first. A second player must never reset a playing chip.
+-* Keep that path until the playlist ends or a stop cancels it.
++* claim sound first. A second player must never reset a playing chip.
++* Keep ownership until the playlist ends or a stop cancels it.
+ *******************************************************************************
+       lbsr  CCT_OPEN_SOUND
+       lbcs  CCT_OPEN_ERROR
+@@ -1585,9 +1585,8 @@ CCT_QUEUE
+ CCT_BORROW
+       tst   <abortFlag
+       lbne  CCT_QUEUE_CANCEL
+-      lda   <soundPath
+       ldb   #CCT_Borrow
+-      os9   I$GetStt
++      os9   CCT_Service
+       bcc   CCT_MAP_QUEUE
+       cmpb  #E$DevBsy          ; all blocks still belong to the clock
+       bne   CCT_QUEUE_ERROR
+@@ -1630,9 +1629,8 @@ CCT_PUBLISH
+       bne   CCT_HAND_OFF
+       leax  1,X
+ CCT_HAND_OFF
+-      lda   <soundPath
+       ldb   #CCT_Publish
+-      os9   I$SetStt
++      os9   CCT_Service
+       bcs   CCT_QUEUE_ERROR
+ CCT_ACCEPTED
+       clrb
+@@ -1682,9 +1680,8 @@ CCT_FINISH
+ CCT_DRAIN
+       tst   <abortFlag
+       bne   CCT_CANCEL
+-      lda   <soundPath
+       ldb   #CCT_Status
+-      os9   I$GetStt
++      os9   CCT_Service
+       bcs   CCT_DRAIN_ERROR
+       cmpx  #CCT_Done
+       beq   CCT_CANCEL
+@@ -1703,9 +1700,8 @@ CCT_CANCEL
+       stb   <soundError
+       leax  1,X               ; still mapped, keep this block out of F$DelRAM
+ CCT_STOP_CLOCK
+-      lda   <soundPath
+       ldb   #CCT_Stop
+-      os9   I$SetStt
++      os9   CCT_Service
+       bcs   CCT_SOUND_ERROR
+       rts
+ CCT_UNDERRUN
+@@ -1727,15 +1723,15 @@ CCT_SOUND_FAILED
+       rts
+ 
+ *******************************************************************************
+-* One command, one temporary sound path
++* Open the installer, then give OS-9 its system slot back
+ *
+-* A system driver needs a free 8 KiB slot. Joining it to the larger
+-* player made OS-9 try to map two blocks at once. Load cctsound from
+-* the execution directory only when a file is requested. Opening /cctq
+-* gives IOMan its own link. Drop our load link even if the open fails.
++* F$Load keeps the driver available to copy. I$Open also maps it into
++* system space. Close that second link before asking for playback pages.
++* CCT_Start finishes the copy before we drop our load link. On error
++* EXIT_TO_OS9 releases any installed service, even after a failed start.
+ *******************************************************************************
+ ; User state. X (file name) and U preserved. D and flags scratch.
+-; F$Load and I$Open may block. Carry set with B = error on failure.
++; Loading and opening can block. Carry set with B = error on failure.
+ CCT_OPEN_SOUND
+       pshs  X
+       leax  soundFile,PCR
+@@ -1747,13 +1743,27 @@ CCT_OPEN_SOUND
+       lda   #UPDAT.
+       os9   I$Open
+       bcs   CCT_OPEN_RELEASE
+-      sta   <soundPath
++      pshs  A
++      ldb   #CCT_Install
++      os9   I$SetStt
++      puls  A
++      bcc   CCT_INSTALLED
++      pshs  CC,B
++      os9   I$Close
++      puls  CC,B
++      bra   CCT_OPEN_RELEASE
++CCT_INSTALLED
++      inc   <soundOwned
++      os9   I$Close
++      bcs   CCT_OPEN_RELEASE
++      ldb   #CCT_Start
++      os9   CCT_Service
+ CCT_OPEN_RELEASE
+       puls  U
+       pshs  CC,B
+       os9   F$UnLink
+       bcc   CCT_LINK_DROPPED
+-      leas  2,S               ; report unlink failure, close any open path
++      leas  2,S               ; report unlink failure, release any service
+       bra   CCT_OPEN_EXIT
+ CCT_LINK_DROPPED
+       puls  CC,B
+@@ -1769,9 +1779,8 @@ CCT_START_CHIP
+       lda   <oplDetectFlag
+       ldb   <psgClock
+       tfr   D,Y
+-      lda   <soundPath
+       ldb   #CCT_Prepare
+-      os9   I$SetStt
++      os9   CCT_Service
+       lbcs  CCT_OPEN_ERROR
+       clra
+       clrb
+@@ -1879,7 +1888,7 @@ VGM_AY8910_END
+ *
+ * Stop the clock before releasing a map. Natural EOF lets queued writes
+ * finish first. BREAK and malformed input skip that wait. Only a clean
+-* finish may advance the playlist, and the final exit closes /cctq.
++* finish may advance the playlist, and the final exit releases sound.
+ *******************************************************************************
+ VGM_YM2149_END
+ VGM_SN76489_END
+@@ -1957,9 +1966,11 @@ EXIT_CLOSE_ALL_PATHS_SKIP_PLAYLIST
+       lbrn  EXIT_CLOSE_ALL_PATHS          ; delay 5 cycles 
+ EXIT_CLOSE_ALL_PATHS_SKIP_SONG
+ EXIT_TO_OS9
+-      lda   <soundPath
+-      bmi   CCT_CLOSED
+-      os9   I$Close           ; final detach removes the clock and poll entry
++      tst   <soundOwned
++      beq   CCT_CLOSED
++      ldb   #CCT_FreeSound
++      os9   CCT_Service
++      ldu   <uRegImage        ; release used U to return its last page
+       bcc   CCT_CLOSED
+       stb   <soundError
+ CCT_CLOSED
+diff --git a/cctinstall.inc b/cctinstall.inc
+new file mode 100644
+index 0000000..48e1b8f
+--- /dev/null
++++ b/cctinstall.inc
+@@ -0,0 +1,238 @@
++*******************************************************************************
++* Give OS-9 its last 8 KiB slot back
++*
++* With GShell, Calculator and Calendar open, keeping /cctq open leaves
++* just two usable system pages. Shell uses both to start DIR. Its first
++* request for another 256 bytes then fails with error 207.
++*
++* Use SCF only to install a one-page entry. After I$Close, the same
++* physical block is still held by the player's F$Load. We can now copy
++* Playback into ordinary system pages, leaving room for other programs.
++* Both copies finish before playback. Neither loop masks interrupts.
++*******************************************************************************
++Entry lbra NoOp
++      lbra BadCall
++      lbra BadCall
++      lbra BadCall
++      lbra Install
++      lbra NoOp
++NoOp  clrb
++      rts
++BadCall
++      comb
++      ldb #E$UnkSvc
++      rts
++
++; SCF SetStat in system state. A = request, Y = path, U = SCF data.
++; Preserve Y and U. D/X scratch. Carry and B report an OS-9 error.
++; Only an explicit install can claim the unused user extension.
++Install
++      cmpa #SS.Open
++      beq NoOp
++      cmpa #SS.Close
++      beq NoOp
++      cmpa #CCT_Install
++      bne BadCall
++      pshs Y,U
++      ldd #256
++      os9 F$SRqMem
++      lbcs InstallExit
++      leax Gate,PCR
++      tfr U,Y
++      ldb #GateEnd-Gate
++CopyGate
++      lda ,X+
++      sta ,Y+
++      decb
++      bne CopyGate
++      ldx <D.Proc
++      stx Player-Gate,U
++; Save the physical block containing our own code, never a user pointer.
++; Each system DAT word maps 8 KiB. The copy must fit in this one block.
++      leax Playback,PCR
++      tfr X,D
++      anda #$1F
++      cmpd #$2000-CodeSize
++      bhi BadBlock
++      std Offset-Gate,U
++      tfr X,D
++      lsra
++      lsra
++      lsra
++      lsra
++      anda #$0E
++      ldx <D.SysDAT
++      ldx A,X
++      stx Source-Gate,U
++      ldx <D.UsrDis
++      ldd CCT_Service*2,X
++      bne Occupied
++      ldx <D.SysDis
++      ldd CCT_Service*2,X
++      bne Occupied
++; F$SSvc adds the displacement to the address of the end marker.
++; Prepare the inverse table now. On release it restores address zero.
++      leax Remove+3-Gate,U
++      pshs X
++      clra
++      clrb
++      subd ,S++
++      std Remove+1-Gate,U
++      leay ,U
++      os9 F$SSvc              ; publish only after both checks pass
++      bcc InstallExit
++      bra Undo
++BadBlock
++      ldb #E$BMode
++      bra Undo
++Occupied
++      ldb #E$DevBsy
++Undo  pshs B
++      ldd #256
++      os9 F$SRtMem
++      puls B
++      orcc #1
++InstallExit
++      puls Y,U,PC
++
++*******************************************************************************
++* One page stays until the last call
++*
++* F$SSvc takes a code and the displacement from the following byte to
++* the handler. Everything between Gate and GateEnd moves together.
++* Only the installing process can start, use or release this copy.
++*******************************************************************************
++Gate  fcb CCT_Service
++      fdb Request-*-2
++      fcb $80
++Remove fcb CCT_Service
++      fdb 0
++      fcb $80
++Player fdb 0
++Source fdb 0
++Offset fdb 0
++Resident fdb 0
++
++; OS-9 system state. U = saved caller registers. B in that frame
++; selects the operation. D/X/Y/U scratch here. Carry/B return errors.
++Request
++      ldx <D.Proc
++      cmpx Player,PCR
++      beq Ours
++GateBusy
++      comb
++      ldb #E$DevBsy
++      rts
++Ours  lda R$B,U
++      ldx Resident,PCR
++      cmpa #CCT_FreeSound
++      lbeq Release
++      cmpa #CCT_Start
++      beq Load
++      cmpx #0
++      beq GateBusy
++      jmp ,X
++
++; Ask for the 8 KiB run just vacated by the driver. F$SRqMem
++; searches down from high memory. Give the unused top pages straight
++; back. Otherwise widgets opened later can land in the middle of
++; the free slot, blocking the next driver link with error 237.
++Pages equ (CodeSize+MemSize+255)&$FF00
++Spare equ $2000-Pages
++; System startup only. Expect X = 0 and the F$Load link held.
++; Return errors to CCT_OPEN_SOUND. It still owns the gate and will
++; request Release, even if Init could not finish registering the IRQ.
++Load  cmpx #0
++      bne GateBusy
++; F$Load left a link in the player's task. Locate the same physical
++; block in its DAT before using F$Move. Each pair covers $2000 bytes.
++; The source offset came from this driver, never from a caller.
++      ldx <D.Proc
++      leay P$DATImg,X
++      ldx Source,PCR
++      clra
++Find  cmpx ,Y++
++      beq Found
++      adda #$20
++      bcc Find                ; wrap after eight logical slots
++      bra GateBusy
++Found ldb Offset+1,PCR
++      adda Offset,PCR
++      tfr D,X
++      ldd #$2000
++      os9 F$SRqMem
++      bcs GateExit
++      stu Resident,PCR
++      leau Pages,U
++      ldd #Spare
++      os9 F$SRtMem
++      bcs Whole
++      ldu Resident,PCR
++; F$Move copies from the player's task into the system task. Init
++; registers the clock only after the whole copy is at its final address.
++      ldy <D.Proc
++      lda P$Task,Y
++      ldb <D.SysTsk
++      ldy #CodeSize
++      os9 F$Move
++      bcs Partial
++      ldx Resident,PCR
++      leau CodeSize,X         ; U = data immediately after the copy
++      jmp Init-Playback,X
++Whole pshs B
++      ldd #$2000
++      bra Discard
++Partial
++      pshs B
++      ldd #Pages
++Discard
++      ldu Resident,PCR
++      os9 F$SRtMem
++      ldx #0
++      stx Resident,PCR
++      puls B
++      orcc #1
++GateExit
++      rts
++
++; System release. U = caller frame. Carry and B report errors.
++; Release in reverse order. Check both entries before clearing them.
++; If the timer or poll entry could not be removed, keep its code live.
++Release
++      leax Request,PCR
++      tfr X,D
++      ldx <D.UsrDis
++      cmpd CCT_Service*2,X
++      lbne GateBusy
++      ldx <D.SysDis
++      cmpd CCT_Service*2,X
++      lbne GateBusy
++      ldx Resident,PCR
++      beq ClearCall
++      pshs U
++      jsr Shutdown-Playback,X
++      bcs Released
++      ldu Resident,PCR
++      ldd #Pages
++      os9 F$SRtMem
++Released
++      puls U
++      bcs GateExit
++ClearCall
++      ldx #0                  ; no stale target if removal fails
++      stx Resident,PCR
++      leay Remove,PCR
++      os9 F$SSvc
++      bcs GateExit
++; OS-9 must return directly to the caller, never into a freed page.
++; Supply size and base in its saved D and U. cctplay restores U.
++      leax Gate,PCR
++      stx R$U,U
++      ldd #256
++      std R$D,U
++      ldx <D.SysDis
++      jmp [F$SRtMem*2,X]
++GateEnd
++      ifgt GateEnd-Gate-255
++      error CopyGate uses an eight-bit count
++      endc
+diff --git a/cctq.asm b/cctq.asm
+index 69fb290..d078664 100644
+--- a/cctq.asm
++++ b/cctq.asm
+@@ -1,4 +1,4 @@
+-; /cctq lets IOMan own the clock and queue for the lifetime of the path.
++; /cctq installs the sound service. Close it before requesting playback.
+ ; This SCF descriptor travels with the driver in the cctsound file.
+ H6309 equ 1
+       include os9.d
+diff --git a/cctsound.asm b/cctsound.asm
+index 977367f..8dee4b0 100644
+--- a/cctsound.asm
++++ b/cctsound.asm
+@@ -5,29 +5,28 @@
+ * OS-9 the next few writes in advance. Clock can now deliver a key-off
+ * while Shell is running. The file decoder stays in cct_os9.asm.
+ *
+-* Read Prepare, Publish, IRQ and Stop in that order. IOMan supplies U
+-* throughout. Nothing here reads the player's data or changes its MMU.
++* Read Prepare, Publish, IRQ and Stop in that order. U points to our
++* working data during playback. The clock never reads user memory.
+ *******************************************************************************
+ H6309 equ 1
+       include os9.d
+       include scf.d
+       include cct.d
+ 
+-      mod End,Name,Drivr+Objct,ReEnt,Entry,MemSize
++      mod End,Name,Drivr+Objct,ReEnt,Entry,V.SCF
+       fcb UPDAT.+SHARE.
+ Name  fcs "CCTSound"
+-      fcb 1
++      fcb 2
+ 
+-; One system path owns this storage. Only Publish moves Tail. Only IRQ
++; One player owns this storage. Only Publish moves Tail. Only IRQ
+ ; moves Head. A record is deadline (2), operation (1), register:value (2).
+ Banks       equ 24           ; up to 38,400 writes, allocated as needed
+ Budget      equ 17           ; limit the work per clock interrupt
+ Window      equ $A000        ; system task slot 5, used only during Copy
+-      org V.SCF
++      org 0
+ Packet      rmb Vi.PkSz
+ HasIRQ      rmb 1
+ HasTimer    rmb 1
+-Owner       rmb 2
+ State       rmb 1
+ Chip        rmb 1
+ Slot        rmb 1
+@@ -50,11 +49,39 @@ Cache       rmb 8*CCT_Record
+ CacheEnd    equ .
+ MemSize     equ .
+ 
+-Entry lbra Init
+-      lbra Unknown
+-      lbra Unknown
+-      lbra GetStat
+-      lbra SetStat
++; Install runs once per command. All music handling starts below it.
++      include cctinstall.inc
++
++*******************************************************************************
++* Playback lives in one allocation, followed immediately by its data.
++* The system entry passes A = operation, U = saved register frame.
++* Keep the frame in Y while U addresses our data. Return carry/B on
++* failure. D/X/Y/U are scratch in system state.
++*******************************************************************************
++Playback
++      tfr U,Y
++      leau PrivateData,PCR
++      cmpa #CCT_Borrow
++      lbeq Borrow
++      cmpa #CCT_Publish
++      lbeq Publish
++      cmpa #CCT_Prepare
++      lbeq Prepare
++      cmpa #CCT_Stop
++      lbeq Cancel
++      cmpa #CCT_Status
++      lbne Unknown
++      clra
++      ldb State,U
++      std R$X,Y
++      lbra OK
++
++; Release the queue before unregistering the clock. Keep the allocation
++; if a kernel call fails. Carry/B tell the player which step failed.
++Shutdown
++      leau PrivateData,PCR
++      lbsr Close
++      lbcs Return
+       lbra Term
+ Poll  fcb 0,1,10
+ 
+@@ -67,7 +94,15 @@ Poll  fcb 0,1,10
+ ; System Init and Term. U = driver data, D/X/Y and flags scratch.
+ ; Carry and B report OS errors. Remove the timer before the IRQ so a
+ ; pending clock can never call a handler after its storage is freed.
+-Init  ; Copy must be able to run with system slot 5 switched out.
++; The copy contains only code. Clear its adjacent working area before
++; any exit so Shutdown can safely handle incomplete initialization.
++Init  clra
++      ldb #MemSize
++      tfr U,X
++Clear sta ,X+
++      decb
++      bne Clear
++      ; Copy must be able to run with system slot 5 switched out.
+       leax Mapped,PCR
+       cmpx #$C000
+       bhs CheckData
+@@ -81,17 +116,6 @@ CheckData
+       cmpx #Window
+       lbhi Invalid
+ InitData
+-      clra
+-      clrb
+-      leax Blocks,U
+-      ldb #Banks
+-Clear sta ,X+
+-      decb
+-      bne Clear
+-      std Owner,U
+-      std HasIRQ,U
+-      sta State,U
+-      sta Keep,U
+       lda #$80
+       sta Packet+Vi.Stat,U
+       ldd #1
+@@ -143,44 +167,6 @@ Busy  ldb #E$DevBsy
+ Error orcc #1
+       rts
+ 
+-; One player at a time
+-;
+-; SCF passes A = status code, Y = system path, U = driver data.
+-; PD.RGS points to the caller's saved registers for this call only.
+-; Return carry and B on failure. D/X/Y scratch. Close also runs if
+-; IOMan closes the path on behalf of a terminating player.
+-GetStat
+-      cmpy Owner,U
+-      lbne Busy
+-      cmpa #CCT_Borrow
+-      lbeq Borrow
+-      cmpa #CCT_Status
+-      lbne Unknown
+-      ldy PD.RGS,Y
+-      clra
+-      ldb State,U
+-      std R$X,Y
+-      bra OK
+-SetStat
+-      cmpa #SS.Open
+-      beq Open
+-      cmpy Owner,U
+-      lbne Busy
+-      cmpa #SS.Close
+-      beq Close
+-      ldy PD.RGS,Y
+-      cmpa #CCT_Stop
+-      beq Cancel
+-      cmpa #CCT_Prepare
+-      lbeq Prepare
+-      cmpa #CCT_Publish
+-      lbeq Publish
+-      bra Unknown
+-Open  ldd Owner,U
+-      lbne Busy
+-      sty Owner,U
+-      lbra OK
+-
+ ; Always stop delivery, even if the player could not clear its last
+ ; mapping. In that exceptional case Tail still belongs to the writer.
+ ; Leave one block allocated to prevent reuse through a stale mapping.
+@@ -193,7 +179,7 @@ Cancel
+       sta Keep,U
+       lbra Stop
+ 
+-; Only the last close releases physical RAM. Retain blocks for reuse
++; Only Shutdown releases the queue. Retain blocks for reuse
+ ; between tracks. Stop excludes the IRQ before F$DelRAM can release any.
+ Close lbsr Stop
+       leay Blocks,U
+@@ -213,9 +199,7 @@ SkipFree
+       cmpy ,S++
+       blo Free
+ Closed
+-      clra
+       clrb
+-      std Owner,U
+ ReturnFree
+       rts
+ 
+@@ -302,7 +286,7 @@ ConfigDone
+ * pages. Only the driver owns the list. Tail is private to the decoder
+ * until Publish increments Count. IRQ returns space by advancing Head.
+ *******************************************************************************
+-; System GetStat. Y = owner path. Return physical block in saved X,
++; System state. Y = caller frame. Return physical block in saved X,
+ ; carry/B on error. D,X,Y scratch, U preserved. IRQ can only make more
+ ; room during F$AllRAM. A busy player sleeps with interrupts enabled.
+ Borrow
+@@ -324,13 +308,12 @@ Borrow
+       bcs ReturnBlock
+       stb ,X
+ GiveBlock
+-      ldy PD.RGS,Y
+       std R$X,Y
+       lbra OK
+ ReturnBlock
+       rts
+ 
+-; System SetStat. Saved X = 1 marks the final block. D,X,Y scratch.
++; System state. Saved X = 1 marks the final block. D,X,Y scratch.
+ ; Mask only this publication. No OS calls. Start when the entire song
+ ; fits or all banks are full. The end marker bounds a partial block.
+ Publish
+@@ -567,7 +550,7 @@ Restore
+ *******************************************************************************
+ * Returning the sound hardware
+ *
+-* End of song, an empty queue, BREAK and last close all lead here.
++* End of song, an empty queue, BREAK and Shutdown all lead here.
+ * Finish at the last deadline even if the user process is still asleep.
+ *******************************************************************************
+ ; Stop also handles BREAK and Close. Silence once before restoring the
+@@ -690,5 +673,8 @@ SN76489_ALL_SOUND_OFF
+       sta >gmc_register
+       lbrn SN76489_ALL_SOUND_OFF
+       rts
++; The copy ends here. No code above Playback may be called from it.
++PrivateData equ *
++CodeSize equ PrivateData-Playback
+       emod
+ End   equ *

@@ -1,0 +1,400 @@
+diff --git a/cct_os9.asm b/cct_os9.asm
+--- a/cct_os9.asm
++++ b/cct_os9.asm
+@@ -240,7 +240,7 @@
+ strPlaylistSz  		EQU 	*-strPlaylist
+ 
+ soundFile         FCC   "cctsound\r"
+-soundDevice       FCC   "/cctq\r"
++soundDevice       FCC   "cctq\r"
+ strSoundOpen      FCN   "\r\nCannot start cctsound. Check the execution directory and other players.\r\n"
+ strSoundError     FCN   "\r\nPlayback stopped. Could not keep the sound queue ready.\r\n"
+ 
+@@ -1782,15 +1782,16 @@
+       rts
+ 
+ *******************************************************************************
+-* Open the installer, then give OS-9 its system slot back
++* Attach only long enough to claim the sound service
+ *
+-* F$Load keeps the driver available to copy. I$Open also maps it into
+-* system space. Close that second link before asking for playback pages.
+-* CCT_Start finishes the copy before we drop our load link. On error
+-* EXIT_TO_OS9 releases any installed service, even after a failed start.
++* With a disk reader already running, SCF can run out of system pages
++* opening its 256-byte input buffer. We never read from this device.
++* Attach by descriptor name (no slash), claim the entry and detach.
++* F$Load holds the driver in our task until CCT_Start copies Playback.
+ *******************************************************************************
+-; User state. X (file name) and U preserved. D and flags scratch.
+-; Loading and opening can block. Carry set with B = error on failure.
++; User state. Preserve X (filename) and U. D, Y and flags scratch.
++; Carry set returns B = OS error. F$Load can block. Keep its link on
++; the stack below the retry count. No chip has been touched yet.
+ CCT_OPEN_SOUND
+       pshs  X
+       leax  soundFile,PCR
+@@ -1798,22 +1799,46 @@
+       os9   F$Load
+       bcs   CCT_OPEN_EXIT
+       pshs  U
++      lda   #16               ; at most 16 attempts, including the first
++      pshs  A
++CCT_ATTACH
+       leax  soundDevice,PCR
+       lda   #UPDAT.
+-      os9   I$Open
+-      bcs   CCT_OPEN_RELEASE
+-      pshs  A
++      os9   I$Attach
++      bcc   CCT_CLAIM
++      ; Only retry a page shortage. IOMan has dropped the failed
++      ; attachment. Let the reader finish a transfer before trying
++      ; again. One tick is a minimum yield, not a wall time limit.
++      cmpb  #E$MemFul
++      bne   CCT_ATTACH_ERROR
++      dec   ,S
++      beq   CCT_ATTACH_ERROR
++      ldx   #1
++      os9   F$Sleep
++      bcs   CCT_ATTACH_ERROR
++      ldb   <abortFlag
++      beq   CCT_ATTACH
++CCT_ATTACH_ERROR
++      leas  1,S
++      orcc  #1
++      bra   CCT_OPEN_RELEASE
++; I$Attach returned a device table pointer in U. Save it across
++; the claim. On failure Detach removes the unclaimed entry. Once
++; claimed, EXIT_TO_OS9 owns cleanup even if detach or start fails.
++CCT_CLAIM
++      leas  1,S
++      pshs  U
+       ldb   #CCT_Install
+-      os9   I$SetStt
+-      puls  A
++      os9   CCT_Service
++      puls  U
+       bcc   CCT_INSTALLED
+       pshs  CC,B
+-      os9   I$Close
++      os9   I$Detach
+       puls  CC,B
+       bra   CCT_OPEN_RELEASE
+ CCT_INSTALLED
+       inc   <soundOwned
+-      os9   I$Close
++      os9   I$Detach
+       bcs   CCT_OPEN_RELEASE
+       ldb   #CCT_Start
+       os9   CCT_Service
+diff --git a/cctinstall.inc b/cctinstall.inc
+--- a/cctinstall.inc
++++ b/cctinstall.inc
+@@ -1,38 +1,60 @@
+ *******************************************************************************
+ * Give OS-9 its last 8 KiB slot back
+ *
+-* With GShell, Calculator and Calendar open, keeping /cctq open leaves
++* With GShell, Calculator and Calendar open, keeping cctq linked leaves
+ * just two usable system pages. Shell uses both to start DIR. Its first
+ * request for another 256 bytes then fails with error 207.
+ *
+-* Use SCF only to install a one-page entry. After I$Close, the same
++* Use I$Attach to install a one-page entry. After I$Detach, the same
+ * physical block is still held by the player's F$Load. We can now copy
+ * Playback into ordinary system pages, leaving room for other programs.
+ * Both copies finish before playback. Neither loop masks interrupts.
+ *******************************************************************************
+-Entry lbra NoOp
+-      lbra BadCall
+-      lbra BadCall
+-      lbra BadCall
+-      lbra Install
+-      lbra NoOp
+-NoOp  clrb
+-      rts
++; IOMan owns the SCF prefix. The next word points to the temporary
++; page until cctplay claims it. IOMan clears this storage on attach.
++Pending equ V.SCF
++Entry lbra Install
++      lbra BadCall
++      lbra BadCall
++      lbra BadCall
++      lbra BadCall
++      lbra Detach
+ BadCall
+       comb
+       ldb #E$UnkSvc
+       rts
+-
+-; SCF SetStat in system state. A = request, Y = path, U = SCF data.
+-; Preserve Y and U. D/X scratch. Carry and B report an OS-9 error.
+-; Only an explicit install can claim the unused user extension.
++; Driver termination in system state. U = driver storage. D/X/Y/U
++; scratch. Carry/B report errors. Normally Pending is zero and the
++; player owns Release. If the claim failed, remove only our own entry
++; before freeing its page. Never free a page still used by a service.
++Detach
++      ldu Pending,U
++      beq Detached
++      leax Request-Gate,U
++      tfr X,D
++      ldx <D.UsrDis
++      cmpd CCT_Service*2,X
++      bne BadCall
++      ldx <D.SysDis
++      cmpd CCT_Service*2,X
++      bne BadCall
++      leay Remove-Gate,U
++      os9 F$SSvc
++      bcs DetachExit
++      ldd #256
++      os9 F$SRtMem
++DetachExit
++      rts
++Detached
++      clrb
++      rts
++
++; Driver initialization in system state. Y = descriptor, U = storage.
++; Preserve Y/U. D/X and flags scratch. On error return carry and B.
++; Request one system page while the driver is linked. A disk transfer
++; may hold the last one. Return 207 to user state without waiting here.
++; Gate is copied once, before any timer is installed.
+ Install
+-      cmpa #SS.Open
+-      beq NoOp
+-      cmpa #SS.Close
+-      beq NoOp
+-      cmpa #CCT_Install
+-      bne BadCall
+       pshs Y,U
+       ldd #256
+       os9 F$SRqMem
+@@ -63,7 +85,26 @@
+       anda #$0E
+       ldx <D.SysDAT
+       ldx A,X
+-      stx Source-Gate,U
++      stx SourceBlock-Gate,U
++; Find the same block in the player's eight DAT entries. A accumulates
++; the high byte of the logical address, $20 per 8 KiB. Save both the
++; entry address and block number so Load can check again after detach.
++      ldy <D.Proc
++      leay P$DATImg,Y
++      clra
++Find  cmpx ,Y++
++      beq Found
++      adda #$20
++      bcc Find
++      bra BadBlock
++Found leay -2,Y
++      sty SourceEntry-Gate,U
++      ldb Offset+1-Gate,U
++      adda Offset-Gate,U
++      std Offset-Gate,U
++      ldx 2,S                ; original U saved below Y
++      leax Pending,X
++      stx Claim-Gate,U
+       ldx <D.UsrDis
+       ldd CCT_Service*2,X
+       bne Occupied
+@@ -80,8 +121,10 @@
+       std Remove+1-Gate,U
+       leay ,U
+       os9 F$SSvc              ; publish only after both checks pass
+-      bcc InstallExit
+-      bra Undo
++      bcs Undo
++      ldx Claim-Gate,U
++      stu ,X                 ; Pending now owns this page
++      bra InstallExit
+ BadBlock
+       ldb #E$BMode
+       bra Undo
+@@ -109,8 +152,10 @@
+       fdb 0
+       fcb $80
+ Player fdb 0
+-Source fdb 0
+-Offset fdb 0
++Claim fdb 0                  ; address of Pending until ownership transfers
++SourceBlock fdb 0
++SourceEntry fdb 0
++Offset fdb 0                 ; logical address of Playback after Find
+ Resident fdb 0
+ 
+ ; OS-9 system state. U = saved caller registers. B in that frame
+@@ -123,13 +168,25 @@
+       comb
+       ldb #E$DevBsy
+       rts
++; Before detach, only the installing process can accept the page.
++; Clear both pointers together. Detach must leave this page alone
++; and Request must never consult the old driver storage again.
+ Ours  lda R$B,U
+-      ldx Resident,PCR
++      ldx Claim,PCR
++      beq Claimed
++      cmpa #CCT_Install
++      bne GateBusy
++      clra
++      clrb
++      std ,X
++      std Claim,PCR
++      rts
++Claimed
+       cmpa #CCT_FreeSound
+-      lbeq Release
++      beq Release
+       cmpa #CCT_Start
+       beq Load
+-      cmpx #0
++      ldx Resident,PCR
+       beq GateBusy
+       jmp ,X
+ 
+@@ -139,26 +196,16 @@
+ ; the free slot, blocking the next driver link with error 237.
+ Pages equ (CodeSize+MemSize+255)&$FF00
+ Spare equ $2000-Pages
+-; System startup only. Expect X = 0 and the F$Load link held.
++; System startup only. Require no resident copy and the original
++; F$Load mapping. SourceEntry points inside the owner's descriptor.
+ ; Return errors to CCT_OPEN_SOUND. It still owns the gate and will
+ ; request Release, even if Init could not finish registering the IRQ.
+-Load  cmpx #0
++Load  ldx Resident,PCR
+       bne GateBusy
+-; F$Load left a link in the player's task. Locate the same physical
+-; block in its DAT before using F$Move. Each pair covers $2000 bytes.
+-; The source offset came from this driver, never from a caller.
+-      ldx <D.Proc
+-      leay P$DATImg,X
+-      ldx Source,PCR
+-      clra
+-Find  cmpx ,Y++
+-      beq Found
+-      adda #$20
+-      bcc Find                ; wrap after eight logical slots
+-      bra GateBusy
+-Found ldb Offset+1,PCR
+-      adda Offset,PCR
+-      tfr D,X
++      ldd [SourceEntry,PCR]
++      cmpd SourceBlock,PCR
++      bne GateBusy
++      ldx Offset,PCR
+       ldd #$2000
+       os9 F$SRqMem
+       bcs GateExit
+diff --git a/cctsound.asm b/cctsound.asm
+--- a/cctsound.asm
++++ b/cctsound.asm
+@@ -13,7 +13,7 @@
+       include scf.d
+       include cct.d
+ 
+-      mod End,Name,Drivr+Objct,ReEnt,Entry,V.SCF
++      mod End,Name,Drivr+Objct,ReEnt,Entry,V.SCF+2  ; SCF prefix and Pending word
+       fcb UPDAT.+SHARE.
+ Name  fcs "CCTSound"
+       fcb 2
+@@ -53,7 +53,7 @@
+ CacheEnd    equ .
+ MemSize     equ .
+ 
+-; Install runs once per command. All music handling starts below it.
++; Install runs on attachment. All music handling starts below it.
+       include cctinstall.inc
+ 
+ *******************************************************************************
+diff --git a/cct.d b/cct.d
+--- a/cct.d
++++ b/cct.d
+@@ -1,4 +1,4 @@
+-; One temporary user extension. /cctq accepts only CCT_Install.
++; The player claims this temporary service with CCT_Install before detach.
+ CCT_Service    equ   $7E
+ CCT_Install    equ   $8D
+ CCT_Start      equ   $FC
+diff --git a/cctq.asm b/cctq.asm
+--- a/cctq.asm
++++ b/cctq.asm
+@@ -1,4 +1,4 @@
+-; /cctq installs the sound service. Close it before requesting playback.
++; Detach cctq before requesting playback pages.
+ ; This SCF descriptor travels with the driver in the cctsound file.
+ H6309 equ 1
+       include os9.d
+diff --git a/MULTITASKING.md b/MULTITASKING.md
+--- a/MULTITASKING.md
++++ b/MULTITASKING.md
+@@ -35,15 +35,15 @@
+ ```
+ 
+ The example below makes that song. Use your usual execution directory
+-for normal use. [CCT_OPEN_SOUND](cct_os9.asm#L1794) loads `cctsound`
+-on demand. It contains a driver and the [/cctq descriptor](cctq.asm).
++for normal use. [CCT_OPEN_SOUND](cct_os9.asm#L1795) loads `cctsound`
++on demand. It contains a driver and the [cctq descriptor](cctq.asm).
+ Bundling the driver with the larger program required a second system
+ mapping and returned error 237 on stock EOU. The separate file keeps
+ one player command. No manual preload, Startup edit or OS9Boot change
+ is needed. To roll back, let playback finish, exit the test Shell and
+ use the original executable.
+ 
+-## Why close the sound path before playing?
++## Why detach the sound device before playing?
+ 
+ Open GShell, Calculator and Calendar. Start a song with `&` from a
+ Shell window. Run `dir /h1` twice while it plays, then play another
+@@ -56,16 +56,24 @@
+   loads. If a widget opened during playback holds even one page there,
+   the next launch can fail despite plenty of free physical RAM.
+ 
+-Follow [CCT_OPEN_SOUND](cct_os9.asm#L1794) into [Install](cctinstall.inc#L29).
+-SCF installs a one-page entry for this process using `F$SSvc`. The
+-player closes `/cctq` immediately. Its own `F$Load` link still holds
+-the driver bytes. [Load](cctinstall.inc#L145) asks for 32 pages and
++Follow [CCT_OPEN_SOUND](cct_os9.asm#L1795) into [Install](cctinstall.inc#L57).
++Opening a terminal path would ask SCF for an input buffer. A disk
++reader can already be using those last pages. Instead, I$Attach
++calls the driver directly. Install requests one page for the service.
++Only error 207 during attachment gets another try. The player yields
++between attempts and stops after 16 tries or a cancellation.
++
++[Request](cctinstall.inc#L163) accepts CCT_Install only from the owner.
++Before that claim, [Detach](cctinstall.inc#L30) is responsible for
++removing the temporary entry on failure. After it, the player owns
++Release. The player detaches immediately. Its F$Load link still holds
++the driver bytes. [Load](cctinstall.inc#L203) asks for 32 pages and
+ immediately returns the upper 27. The desktop can keep using high
+ pages while [Playback](cctsound.asm#L67) and its data use five lower
+ pages. `F$Move` copies the code once, before the clock starts.
+ 
+ ```text
+-Setup      load → open /cctq → install entry → close /cctq
++Setup      load → attach cctq → claim entry → detach cctq
+            copy playback code → register clock → release load link
+ Playing    player → entry → Playback          Clock → IRQ
+ Exit       mute → free queue → remove clock → free code and entry
+@@ -200,7 +208,7 @@
+ mute before advancing the playlist. BREAK or an external `S$Intrpt`
+ cancels the remaining music. The driver silences the chip and restores
+ the audio bit and any saved PSG control. The player releases the song
+-blocks. [Release](cctinstall.inc#L201) calls [Shutdown](cctsound.asm#L87)
++blocks. [Release](cctinstall.inc#L248) calls [Shutdown](cctsound.asm#L87)
+ to free the queue and remove the timer and poll entry before returning
+ the pages. A concurrent launch can fail with 237 before it reaches
+ the ownership check. The first player keeps the chip. An empty running
+@@ -212,7 +220,7 @@
+ exactly one is ready. Use `S$Intrpt` for an external stop to skip this.
+ The process must stay alive during playback. Running with `&` gives
+ Shell the prompt. Use BREAK or `S$Intrpt` to stop playback. A forced
+-kill bypasses the player's cleanup. With the installer path closed,
++kill bypasses the player's cleanup. After the player detaches,
+ IOMan cannot automatically remove the service. A reboot may be needed.
+ 
+ ## Timing and limits

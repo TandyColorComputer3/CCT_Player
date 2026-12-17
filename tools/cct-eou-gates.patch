@@ -1,0 +1,181 @@
+diff --git a/cctsound.asm b/cctsound.asm
+--- a/cctsound.asm
++++ b/cctsound.asm
+@@ -45,6 +45,7 @@
+ NextEvent   rmb 2
+ CacheLimit  rmb 2
+ SystemBlock rmb 1
++Cutoff      rmb 2            ; first deadline held back this pass
+ Cache       rmb 8*CCT_Record
+ CacheEnd    equ .
+ MemSize     equ .
+@@ -375,7 +376,7 @@
+ ; a sixth tick. With 22 we finish in four. Keep this work bounded
+ ; so the keyboard and disk drivers also get their turn. In HD6309
+ ; MAME at 1.78 MHz, the longest pass in the 12-minute OPL test took
+-; 2.678 ms. A separate last group of 21 writes plus mute took 3.096 ms.
++; 2.647 ms. A separate last group of 21 writes plus mute took 3.118 ms.
+ ; End and starvation add one fixed mute sequence before we return.
+ IRQ   lda #$80
+       sta Packet+Vi.Stat,U
+@@ -387,33 +388,73 @@
+       ldd Tick,U
+       addd #1
+       std Tick,U
+-      lda #Budget
+-      sta Limit,U
++      clr Limit,U           ; no record accepted yet in this pass
+       ldx NextEvent,U
+ Next  cmpx CacheLimit,U
+       blo CheckTime
+       tst Count,U
+       lbeq Starved
+       lbsr Copy
++
++*******************************************************************************
++* Catching up without losing the space between notes
++*
++* Suppose a long burst leaves a key-on due at tick 10 and a key-off at
++* tick 14. At tick 14 both are due. Sending both now can silence the
++* note in less than a millisecond. Send the oldest writes first and
++* leave the recent ones for the next pass. Never change their order.
++*******************************************************************************
++; Inside IRQ, same masks and 22-record bound. X points at the next
++; record, U at driver data. D and flags scratch. Limit starts at zero.
++; The first due record sets Cutoff, the first tick we will hold back.
++; Subtract before testing the sign so $FFFF to $0000 still works.
++; The reader inserts CCT_Gap during long rests to bound the difference.
+ CheckTime
+-      ; Most tracks fit their opening writes into one pass. If a long
+-      ; instrument setup has already eaten the entire first wait, start
+-      ; that wait here. Otherwise keep the original time line. Only do
+-      ; this once, never at a loop or when the 16-bit clock wraps.
++      ldd ,X
++      tst Limit,U
++      beq CheckClock
++      subd Cutoff,U
++      bmi Due               ; still inside this pass
++      ldd ,X
++CheckClock
++      ; Only at startup, keep the first wait if instrument setup has
++      ; already used it all. AtStart stays clear when Tick wraps.
+       tst AtStart,U
+       beq Compare
+       ldd ,X
+-      beq Due
++      beq SetCutoff
+       clr AtStart,U
+       cmpd Tick,U
+-      bhs Compare
+-      bra Later
++      blo Later
+ Compare
++      subd Tick,U
++      beq OnTime
++      bpl Later             ; future record, use the normal countdown
++      tst Limit,U
++      bne SaveEvent         ; reached Cutoff, retry X next tick
++      ; D is negative. $FFFD through $FFFF mean one to three ticks
++      ; late. Allow the oldest deadline and its neighbour together.
++      cmpd #-3
++      bhs NearDeadline
++      ; Further behind, allow all but the two most recent ticks.
++      ; Otherwise a succession of full bursts can slow the whole song.
++      ldd Tick,U
++      subd #1               ; tick 14 holds back 13 and 14
++      bra StoreCutoff
++NearDeadline
+       ldd ,X
+-      subd Tick,U
+-      ; Test the sign of the difference, including across $7FFF and $FFFF.
+-      beq Due
+-      lbpl Later
++      addd #1               ; allow one tick of catch-up
++      bra SetCutoff
++OnTime
++      tst Limit,U
++      bne SaveEvent         ; due now but outside this pass
++      ldd ,X
++SetCutoff
++      addd #1               ; first tick beyond the allowed writes
++StoreCutoff
++      std Cutoff,U
++      lda #Budget
++      sta Limit,U
+ Due
+       ; In cct.d the four chip operations precede End and Gap. Test
+       ; once for a write, the common case in a burst of OPL commands.
+diff --git a/MULTITASKING.md b/MULTITASKING.md
+--- a/MULTITASKING.md
++++ b/MULTITASKING.md
+@@ -61,7 +61,7 @@
+ player closes `/cctq` immediately. Its own `F$Load` link still holds
+ the driver bytes. [Load](cctinstall.inc#L145) asks for 32 pages and
+ immediately returns the upper 27. The desktop can keep using high
+-pages while [Playback](cctsound.asm#L61) and its data use five lower
++pages while [Playback](cctsound.asm#L62) and its data use five lower
+ pages. `F$Move` copies the code once, before the clock starts.
+ 
+ ```text
+@@ -124,15 +124,15 @@
+    After another 335 the total is 735 and the next write also goes to
+    tick 1, in order. One more sample completes the tick. Only the
+    deadline rounds up. Rounding the waits would take two ticks.
+-5. [Borrow](cctsound.asm#L292) lends the player one 8 KiB block at a
+-   time. The player unmaps it before [Publish](cctsound.asm#L319)
++5. [Borrow](cctsound.asm#L293) lends the player one 8 KiB block at a
++   time. The player unmaps it before [Publish](cctsound.asm#L320)
+    hands it to the clock. Playback starts at the end marker or after
+    24 full blocks. The price of disk tolerance is more startup time
+    and up to 192 KiB of ordinary RAM in addition to the song.
+-6. [IRQ](cctsound.asm#L380) checks the head deadline. If it is five
++6. [IRQ](cctsound.asm#L381) checks the head deadline. If it is five
+    ticks away, Clock counts down five ticks on our private packet.
+-   [Copy](cctsound.asm#L472) fetches eight records at a time, restoring
+-   system slot 5 before using the stack. [WriteChip](cctsound.asm#L533)
++   [Copy](cctsound.asm#L513) fetches eight records at a time, restoring
++   system slot 5 before using the stack. [WriteChip](cctsound.asm#L574)
+    returns the live MPI selection after each write so a floppy can use
+    its slot. A late burst continues in order on the next tick.
+ 
+@@ -151,13 +151,28 @@
+ reader. That keeps mapping, clock arithmetic and publication in one
+ place. The waiting clock still gets a complete block or nothing.
+ 
++## What if a key-on and its key-off are both late?
++
++Follow [CheckTime](cctsound.asm#L412) with a key-on due at tick 10
++and a key-off due at tick 14. A large setup takes four passes. When
++the clock reaches tick 14, sending both writes together would barely
++give the note time to start. The first due record sets a cutoff of 13.
++The key-on goes out now. The key-off stays at the front for tick 15.
++
++An on-time pass handles one deadline. When one to three ticks late,
++it can cover two adjacent deadlines. Further behind, it can clear
++older work up to two ticks before the clock. Each pass still stops
++at 22 records. This keeps the order and lets the player regain time
++without inserting a delay after every write. A late note can still
++be short, and very old writes can still arrive together.
++
+ ## Who stops the music?
+ 
+ [CCT_FINISH](cct_os9.asm#L1733) waits for the last rest and the driver's
+ mute before advancing the playlist. BREAK or an external `S$Intrpt`
+ cancels the remaining music. The driver silences the chip and restores
+ the audio bit and any saved PSG control. The player releases the song
+-blocks. [Release](cctinstall.inc#L201) calls [Shutdown](cctsound.asm#L81)
++blocks. [Release](cctinstall.inc#L201) calls [Shutdown](cctsound.asm#L82)
+ to free the queue and remove the timer and poll entry before returning
+ the pages. A concurrent launch can fail with 237 before it reaches
+ the ownership check. The first player keeps the chip. An empty running
+@@ -192,8 +207,8 @@
+ The driver now checks the end of the eight-record cache once per
+ pair of records and tests for OPL first. Raising the limit alone
+ can keep other devices waiting too long. On the emulated
+-HD6309 the longest callback in the twelve-minute run took 2.678 ms.
+-A separate test with 21 final writes and immediate mute took 3.096 ms.
++HD6309 the longest callback in the twelve-minute run took 2.647 ms.
++A separate test with 21 final writes and immediate mute took 3.118 ms.
+ Error 246 still protects against a genuinely empty queue.
+ 
+ On this EOU build, launching the disk utility by full path could
