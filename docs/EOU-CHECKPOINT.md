@@ -1,6 +1,7 @@
 # Stock EOU research checkpoint · December 17, 2026
 
-The [reader startup fix](EOU-READER-207.md) is the latest tested assembly.
+The [reader startup fix](EOU-READER-207.md) remains the default build.
+Use [panel](EOU-COMPACT-PLAYER.md) for the interactive player and Browse.
 The research branch keeps the earlier player at the repository root.
 Build the matched player and sound driver below to reproduce this checkpoint.
 
@@ -28,6 +29,18 @@ the research root. No other checkout or unpublished Git object is needed.
 | cctplay | 8,876 | 3D988C | `d2864e81b9e78852a03292c322e0a62afce84ca5d5bfa19d45067d6c5ed3ec6b` |
 | cctsound | 1,791 | 230D73 driver, DC1855 descriptor | `26c94f3cd44aff13893be43c1df9738aa5735c5fc151e4912d627e3f64054146` |
 
+### Interactive builds
+
+Use the same command with `panel` for faster navigation or `panel-v1`
+for the first Browse implementation. Both share the same driver bundle.
+The [window probe](EOU-TEXT-WINDOW.md) is a standalone test.
+
+| Stage and output | Bytes | OS-9 CRC | SHA-256 |
+| --- | ---: | --- | --- |
+| panel-v1 cctplay | 11,335 | FCEC7C | `9ed481d871bc87d26348df51abc44812aa909968a11036957c0f10157b0f7fbe` |
+| panel cctplay | 11,377 | 832DBE | `2253a16a34f924129062636e9e61b6ac9acb8fdeca4ae38439dfc5a9b616f747` |
+| Both cctsound | 1,838 | CC7CF8 driver, DC1855 descriptor | `45575d244da168522337586f531c28fa7892e6ff4fa5314193884318cf7b60f9` |
+
 ## Reading and rollback order
 
 Pass any stage name to the builder. To compare the previous design,
@@ -44,6 +57,8 @@ build launch and use both of its files together. The claim protocol changed.
 | cap | [Why limit consecutive extended waits?](EOU-CONSECUTIVE-WAITS.md) See [attack delay](EOU-ATTACK-TIMING.md). |
 | launch | [Can the disk job start first?](EOU-DISK-FIRST.md) See [Shell+ and error 237](EOU-SHELL-237.md). |
 | handoff | [Can the reader keep running during startup?](EOU-READER-207.md) |
+| panel-v1 | [Can I browse while a track plays?](EOU-COMPACT-PLAYER.md) |
+| panel | [How do we check keys during a long refill?](EOU-NAVIGATION.md) |
 
 ## Evidence and limits
 
