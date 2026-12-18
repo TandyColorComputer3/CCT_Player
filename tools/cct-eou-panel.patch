@@ -1,0 +1,587 @@
+diff --git a/cct.d b/cct.d
+--- a/cct.d
++++ b/cct.d
+@@ -1,6 +1,6 @@
+-; $8E claims and detaches. Older drivers expect $8D and must reject it.
++; $8F adds a foreground hint and a score clock. Reject older pairs.
+ CCT_Service    equ   $7E
+-CCT_Install    equ   $8E
++CCT_Install    equ   $8F
+ CCT_Start      equ   $FC
+ CCT_FreeSound  equ   $FF
+ 
+@@ -21,7 +21,7 @@
+ CCT_Gap        equ   $85      ; advance across a long rest without a write
+ CCT_Prepare    equ   $86      ; X = slot:chip, Y = Mega Mini present:PSG clock
+ CCT_Stop       equ   $87      ; X = 0, or 1 if queue unmap failed
+-CCT_Status     equ   $80      ; returns X = state
++CCT_Status     equ   $80      ; X = block count:state, Y = score tick
+ CCT_Idle       equ   0
+ CCT_Filling    equ   1
+ CCT_Running    equ   2
+diff --git a/cctsound.asm b/cctsound.asm
+--- a/cctsound.asm
++++ b/cctsound.asm
+@@ -77,7 +77,10 @@
+       lbeq Cancel
+       cmpa #CCT_Status
+       lbne Unknown
+-      clra
++; Return the ready count in the formerly zero high byte of X.
++; The low byte remains the playback state. IRQ may consume a block
++; between these reads. Only the display uses Count as a hint.
++      lda Count,U
+       ldb State,U
+       std R$X,Y
+       bra OK
+diff --git a/cctinstall.inc b/cctinstall.inc
+--- a/cctinstall.inc
++++ b/cctinstall.inc
+@@ -76,7 +76,7 @@
+ ; Verify the device pointer against IOMan's table before using it.
+ ; Only the original player can transfer the attachment. On failure
+ ; before transfer, return carry/B with saved A still zero so the
+-; caller can detach. After transfer A = 1, carry/B come from Detach.
++; caller can detach. After transfer A = 1 or 2, carry/B come from Detach.
+ ; D/X/Y/U scratch. No sleep, interrupt masking or music I/O here.
+ Install
+       lda R$B,U
+@@ -163,7 +163,32 @@
+ ; Publish ownership in saved A before leaving driver code. Finish
+ ; in the copied page because I$Detach can unmap this very module.
+       puls X
++; Shell+ waits for the new child on a foreground launch. A shared
++; keyboard path alone also matches "&". Sample the OS-9 wait queue
++; once, before any UI calls. This walk is read-only, in system state,
++; outside IRQ, with no blocking calls. At most one link per process.
++; Return A=1 for ownership only, A=2 if our parent is waiting for
++; its newest child (us). Never change parent or scheduler state.
+       lda #1
++      pshs X,U
++      ldx <D.Proc
++      ldb P$PID,X
++      beq NoShell
++      ldu <D.WProcQ
++WaitParent
++      cmpu #0
++      beq NoShell
++      cmpb P$ID,U
++      beq ParentFound
++      ldu P$Queue,U
++      bra WaitParent
++ParentFound
++      ldb P$ID,X
++      cmpb P$CID,U
++      bne NoShell
++      inca
++NoShell
++      puls X,U
+       sta R$A,X
+       leay Finish-Gate,U
+       ldu R$U,X
+@@ -232,6 +257,15 @@
+       beq Load
+       ldx Resident,PCR
+       beq GateBusy
++; Only status needs the listener's clock. Read
++; Tick as one word. The snapshots may differ by an IRQ, so use
++; them only for display and deferring work, never for ownership.
++; Keep this in the gate to preserve the five-page playback copy.
++      cmpa #CCT_Status
++      bne Dispatch
++      ldy CodeSize+Tick,X
++      sty R$Y,U
++Dispatch
+       jmp ,X
+ 
+ ; Ask for the 8 KiB run just vacated by the driver. F$SRqMem
+diff --git a/cct_os9.asm b/cct_os9.asm
+--- a/cct_os9.asm
++++ b/cct_os9.asm
+@@ -111,6 +111,44 @@
+ vgmLoopSamples    RMB   4
+ vgmCurrentClock 	RMB 	4
+ 
++; Direct-page switches. Keep the larger UI buffers after the playlist.
++uiActive          rmb 1
++uiQuiet           rmb 1
++uiChange          rmb 1
++uiFinish          rmb 1
++uiMode            rmb 1
++uiDirty           rmb 1
++uiRows            rmb 1
++uiWidth           rmb 1
++uiHeight          rmb 1
++uiCols            rmb 1
++uiLine            rmb 1
++uiLeft            rmb 1
++uiSecond          rmb 2
++uiLastTick        rmb 2
++uiFraction        rmb 2
++uiTotal           rmb 2
++uiTitle           rmb 2
++uiArtist          rmb 2
++uiNext            rmb 2
++uiKey             rmb 1
++uiDepth           rmb 1
++uiDir             rmb 1
++uiCount           rmb 1
++uiChoice          rmb 1
++uiScan            rmb 1
++uiProblem         rmb 1
++uiAuto            rmb 1
++uiPathLen         rmb 1
++uiBar             rmb 1
++uiUsed            rmb 1
++uiCCT             rmb 1
++uiBarRest         rmb 2
++uiLimit           rmb 1
++uiEnd             equ .
++      ifgt uiEnd-256
++      error UI exceeds direct page
++      endc
+ vgmBlockMap       RMB   256
+ vgmDataBuffer     RMB   256
+ vgmTotalSamples   RMB   4
+@@ -133,6 +171,18 @@
+ playlistBuffer    RMB   1024 
+ playlist_buffer_sz EQU 	.-playlistBuffer
+ 
++      rmb 1                    ; terminator for an exactly full M3U
++uiFolder          rmb 129      ; independent of OS-9's working directory
++uiLocation        rmb 129
++uiCandidate       rmb 129
++uiPlaying         rmb 129
++uiRemember        rmb 30
++uiEntry           rmb DIR.SZ
++uiAttr            rmb 1
++uiOptions         rmb PDSIZE-PD.OPT
++uiNames           rmb 96*32    ; type, name (29 bytes), terminator, spare
++uiFrame           rmb 540      ; six rows plus cursor positioning
++      rmb 256                  ; stack headroom for nested user calls
+ ; End of Variables
+ ; -----------------------------------------------------
+ data_size         EQU   .
+@@ -302,6 +352,15 @@
+       lda   #4                ; Mega Mini virtual OPL slot
+       sta   <mpiOPL
+ 
++; The player owns one optional browser path. Start closed even if
++; we fail before reaching the first song or open a background job.
++      leax uiActive,U
++      ldb #uiEnd-uiActive
++CCT_UI_CLEAR
++      clr ,X+
++      decb
++      bne CCT_UI_CLEAR
++      dec <uiDir
+       ; init some variables
+       clra  
+       sta  	<abortFlag
+@@ -439,6 +498,7 @@
+       lbsr  CCT_OPEN_SOUND
+       lbcs  CCT_OPEN_ERROR
+       pshs  X
++      lbsr  CCT_Interactive
+       lbsr  DETECT_OPL_CHIP
+       puls  X
+       bcs   INIT_OPL_NOT_FOUND
+@@ -512,6 +572,10 @@
+       ; Only a VGM with a loop point can set this count. For CCT, $66
+       ; must end the song even if the preceding track had a loop.
+       clr   vgmLoopCount,U
++      clr   <uiCCT
++      clr   gd3TagFlag,U
++      clr   vgmSongLengthMins,U
++      clr   vgmSongLengthSecs,U
+ 	lbsr 	PRINT_LOADING_MSG
+ 	; next try and detect what kind of file it is. VGM or CCT (or is it a playlist?)     
+       ldd   ,X 
+@@ -936,10 +1000,12 @@
+       lbra  PLAY_VGM_DATA
+ 
+ VGM_VERSION_UNSUPPORTED
++      clr <uiQuiet
+       leax  strVGMinvalidVer,PCR
+       bra   VGM_ERROR_PRINT_RESULT
+ 
+ VGM_UNSUPPORTED_CHIPS
++      clr <uiQuiet
+       leax  strErrorVGMchips,PCR
+       bra   VGM_ERROR_PRINT_RESULT
+ 
+@@ -948,12 +1014,14 @@
+       bra   VGM_ERROR_PRINT_RESULT
+ 
+ VGM_ERROR_PRINT_RESULT
++      clr <uiQuiet
+       ldu   <uRegImage
+       lbsr  PRINT_STR_OS9
+       lbra  EXIT_CLOSE_ALL_PATHS
+ 
+ ; -------- CCT format file loader --------
+ CCT_LOADER
++      inc <uiCCT
+ 	; point to header area to extract device settings and file info
+       leax  vgmDataBuffer,U
+       ; byte 34 is chip type - $01=OPL3, $02=OPL2, $03=YM2149/AY
+@@ -1105,9 +1173,16 @@
+ 
+       tst   <abortFlag
+       lbne  EXIT_DEALLOCATE_RAM
++      clr   <uiQuiet
++      tst   <uiActive
++      beq   CCT_PLAIN
++      lbsr  CCT_PanelStart
++      bra   CCT_PLAYER_READY
++CCT_PLAIN
+       leax  strPlayingFrozen,PCR
+       lbsr  PRINT_STR_OS9
+ 
++CCT_PLAYER_READY
+       ; what type of chip are we playing to?
+       lda  	<vgmChipType
+       cmpa  #3
+@@ -1691,6 +1766,14 @@
+       ldb   #CCT_Publish
+       os9   CCT_Service
+       bcs   CCT_QUEUE_ERROR
++; Under disk load a refill can take several seconds. Do not wait
++; for a completely full queue before checking the keys again.
++; At this point the clock owns the block and our mapping is gone.
++; Leave at least half the queue in reserve for the next refill.
++      tst   <uiActive
++      beq   CCT_ACCEPTED
++      lda   #12
++      lbsr  CCT_Panel
+ CCT_ACCEPTED
+       clrb
+       puls  B,X,Y,PC
+@@ -1720,6 +1803,13 @@
+       pshs  X
+       ldx   #2
+       os9   F$Sleep
++      bcs   CCT_PAUSED
++      tst   <uiActive
++      beq   CCT_PAUSED
++      clra                     ; full queue or draining, no refill pending
++      lbsr  CCT_Panel
++      clrb
++CCT_PAUSED
+       puls  X,PC
+ 
+ *******************************************************************************
+@@ -1742,9 +1832,10 @@
+       ldb   #CCT_Status
+       os9   CCT_Service
+       bcs   CCT_DRAIN_ERROR
+-      cmpx  #CCT_Done
++      tfr   X,D                ; ignore display reserve in A
++      cmpb  #CCT_Done
+       beq   CCT_CANCEL
+-      cmpx  #CCT_Running
++      cmpb  #CCT_Running
+       bne   CCT_UNDERRUN
+       lbsr  CCT_PAUSE
+       bcc   CCT_DRAIN
+@@ -1770,6 +1861,7 @@
+ ; Preserve a real signal for the keyboard exit path. Otherwise retain
+ ; the OS error in B for the caller and report the failed track after mute.
+ CCT_SOUND_ERROR
++      clr   <uiChange
+       tst   <abortFlag
+       bne   CCT_SOUND_FAILED
+       lda   #1
+@@ -1824,7 +1916,7 @@
+       orcc  #1
+       bra   CCT_OPEN_RELEASE
+ ; User state. U = device entry. A starts at zero. Install sets A
+-; to one on transfer and detaches in that same call. Carry and
++; to 1 or 2 on transfer and detaches in that same call. Carry and
+ ; B report errors. X/Y scratch. CCT_OPEN_EXIT restores U and X.
+ ; Before transfer we must detach ourselves, even on a retry. After
+ ; transfer EXIT_TO_OS9 owns cleanup, including any detach error.
+@@ -1844,6 +1936,7 @@
+       bra   CCT_ATTACH_ERROR
+ CCT_INSTALLED
+       inc   <soundOwned
++      sta   <uiActive
+       puls  CC,B
+       leas  1,S
+       bcs   CCT_OPEN_RELEASE
+@@ -1891,6 +1984,8 @@
+ ; Error output section
+ ; ------------------------------
+ UNKNOWN_ERROR_EXIT
++      clr <uiChange
++      clr <uiQuiet
+       leax  strErrorUnknown,PCR
+       lbsr  PRINT_STR_OS9
+       bra   CCT_LOAD_ERROR
+@@ -1914,6 +2009,7 @@
+       lbra  VGM_YM2149_END
+ 
+ READ_ERROR_EXIT
++      clr <uiQuiet
+       ldu   <uRegImage        ; I$Seek and I$GetStt use U for file offsets
+ 	stb  	<u8Value
+ 	lbsr 	PRINT_BYTE_HEX
+@@ -1923,6 +2019,7 @@
+       bra   CCT_LOAD_ERROR
+ 
+ RAM_ERROR_EXIT
++      clr <uiQuiet
+       leax  strErrorRam,PCR
+       lbsr  PRINT_STR_OS9
+ CCT_LOAD_ERROR
+@@ -1933,6 +2030,7 @@
+       lbra  EXIT_DEALLOCATE_RAM
+ 
+ FILE_ERROR_EXIT
++      clr <uiQuiet
+       leax  strErrorFile,PCR
+       lbsr  PRINT_STR_OS9
+       lbra  EXIT_CLOSE_ALL_PATHS
+@@ -1943,6 +2041,7 @@
+       lbra  EXIT_TO_OS9
+ 
+ INVALID_FILE_ERROR_EXIT
++      clr <uiQuiet
+       leax  strErrorFileInvalid,PCR 
+       lbsr  PRINT_STR_OS9
+       lbra  EXIT_CLOSE_ALL_PATHS
+@@ -1986,6 +2085,7 @@
+ VGM_OPL_END
+ PLAY_DONE_RESET_STATES
+       lbsr  CCT_FINISH
++      lbsr  CCT_PanelEnd
+       tst   <mapError
+       lbne  UNKNOWN_ERROR_EXIT
+       tst   <mappedBlock
+@@ -1993,6 +2093,8 @@
+       lbsr  CCT_UNMAP_BLOCK
+       lbcs  UNKNOWN_ERROR_EXIT
+ CCT_PLAY_RESULT
++      tst   <uiChange
++      bne   EXIT_DEALLOCATE_RAM
+       tst   <abortFlag
+       beq   EXIT_DEALLOCATE_RAM
+       ldx   <playError
+@@ -2016,8 +2118,12 @@
+       cmpy  <vgmBlockMapPtr
+       blo   EXIT_DEALLOCATE_NEXT
+ EXIT_CHECK_ABORT_FLAG
++      tst   <uiChange
++      lbne  CCT_Switch
+       tst   <abortFlag
+       bne   EXIT_CLOSE_ALL_PATHS
++      tst   <uiFinish
++      bne   EXIT_PRINT_COMPLETE_MSG
+ EXIT_CHECK_PLAYLIST
+       lda   <playlistFlag
+       beq  	EXIT_PRINT_COMPLETE_MSG  	; we werent playing from a playlist so we are done 
+@@ -2039,6 +2145,8 @@
+ 	beq 	EXIT_PRINT_COMPLETE_MSG  	; yep, we are all done then 
+ 	; nope, more entries left. update ptrs and jump back up to play next track 
+       stx  	<playlistPtr
++      lda <uiActive
++      sta <uiQuiet
+       lbra  VGM_OPEN_FILE
+ 
+ EXIT_PRINT_COMPLETE_MSG
+@@ -2257,6 +2365,10 @@
+ ; Entry: X = pointer to NULL terminated string 
+ ; ------------------------------------------------------
+ PRINT_STR_OS9
++      tst <uiQuiet
++      beq CCT_PRINT
++      rts
++CCT_PRINT
+       pshs  Y,X,D 
+ 
+       ; first find length 
+@@ -2286,6 +2398,10 @@
+ ; do a CR+LF for a new line 
+ ; --------------------------------
+ PRINT_NEWLINE_OS9
++      tst <uiQuiet
++      beq CCT_NEWLINE
++      rts
++CCT_NEWLINE
+       pshs  Y,X,D 
+       lda   #STDOUT
+       ldy   #2
+@@ -2326,10 +2442,13 @@
+       lbsr  PRINT_STR_OS9
+ 
+ PRINT_LOADING_MSG_FILENAME
++      tst <uiQuiet
++      bne CCT_NO_FILENAME
+       ldx   <filenamePtr
+       lda   #STDOUT 
+       ldy   #256        ; max 256 chars 
+       os9   I$WritLn
++CCT_NO_FILENAME
+ 
+       puls  D,X,Y,PC 
+ 
+@@ -3254,6 +3373,9 @@
+ 
+ 	puls 	X,Y,U,PC 
+ 
++      include cct-window.inc
++      include cctpanel.inc
++      include cctbrowse.inc
+ PAUSE_5_CYCLES
+ *************************************************************************************
+ 	EMOD 
+diff --git a/MULTITASKING.md b/MULTITASKING.md
+--- a/MULTITASKING.md
++++ b/MULTITASKING.md
+@@ -35,7 +35,7 @@
+ ```
+ 
+ The example below makes that song. Use your usual execution directory
+-for normal use. [CCT_OPEN_SOUND](cct_os9.asm#L1795) loads `cctsound`
++for normal use. [CCT_OPEN_SOUND](cct_os9.asm#L1887) loads `cctsound`
+ on demand. It contains a driver and the [cctq descriptor](cctq.asm).
+ Bundling the driver with the larger program required a second system
+ mapping and returned error 237 on stock EOU. The separate file keeps
+@@ -56,25 +56,25 @@
+   loads. If a widget opened during playback holds even one page there,
+   the next launch can fail despite plenty of free physical RAM.
+ 
+-Follow [CCT_OPEN_SOUND](cct_os9.asm#L1795) into [Attach](cctinstall.inc#L29).
++Follow [CCT_OPEN_SOUND](cct_os9.asm#L1887) into [Attach](cctinstall.inc#L29).
+ I$Attach skips the SCF input buffer. IOMan owns one page for the
+ device. Attach points the temporary service at the linked driver.
+ On a busy desktop the disk reader can need both other pages.
+ 
+-[CCT_CLAIM](cct_os9.asm#L1831) calls [Install](cctinstall.inc#L81).
++[CCT_CLAIM](cct_os9.asm#L1923) calls [Install](cctinstall.inc#L81).
+ It verifies the caller and device, then asks for one page for the
+ service. If memory is short, the player detaches and yields before
+ retrying. Only error 207 is retried, up to 16 attempts in total.
+ 
+ On success, Install moves the service entry to its new page.
+-[Finish](cctinstall.inc#L210) runs there because I$Detach can remove
++[Finish](cctinstall.inc#L235) runs there because I$Detach can remove
+ the driver's mapping. This returns IOMan's page before the next
+ user-mode instruction. Otherwise OS-9 could switch to the reader
+ while we still held two pages. Interrupts stay enabled throughout.
+ 
+ Before transfer, [Detach](cctinstall.inc#L59) removes the temporary
+ entry on failure. After transfer, the player owns Release. Its F$Load
+-link still holds the driver bytes. [Load](cctinstall.inc#L247) asks
++link still holds the driver bytes. [Load](cctinstall.inc#L281) asks
+ for 32 pages and immediately returns the upper 27.
+ The desktop can keep using high
+ pages while [Playback](cctsound.asm#L67) and its data use five lower
+@@ -134,33 +134,33 @@
+    `vgmBufferEndPtr`, `VGM_GET_RAM_BLOCK` maps the next block without
+    losing A. The last block ends at its actual byte count.
+ 3. With the value in B, `CCT_WRITE_PSG` passes the pair to
+-   [CCT_QUEUE](cct_os9.asm#L1638). Each [five-byte record](cct.d) holds
++   [CCT_QUEUE](cct_os9.asm#L1713). Each [five-byte record](cct.d) holds
+    a deadline, an operation, a register and a value. The PSG, GMC and
+    both OPL banks share this path.
+-4. [VGM_YM2149_WAIT_SAMPLES](cct_os9.asm#L1421) calls
+-   [CCT_WAIT_SAMPLES](cct_os9.asm#L1526). At 60 Hz, 400 plus 335 samples
++4. [VGM_YM2149_WAIT_SAMPLES](cct_os9.asm#L1496) calls
++   [CCT_WAIT_SAMPLES](cct_os9.asm#L1601). At 60 Hz, 400 plus 335 samples
+    make one nominal tick. The NTSC CoCo clock actually takes about 736
+    samples per tick. After 400 samples a write rounds up to tick 1.
+    After another 335 the total is 735 and the next write also goes to
+    tick 1, in order. One more sample completes the tick. Only the
+    deadline rounds up. Rounding the waits would take two ticks.
+-5. [Borrow](cctsound.asm#L299) lends the player one 8 KiB block at a
+-   time. The player unmaps it before [Publish](cctsound.asm#L327)
++5. [Borrow](cctsound.asm#L302) lends the player one 8 KiB block at a
++   time. The player unmaps it before [Publish](cctsound.asm#L330)
+    hands it to the clock. Playback starts at the end marker or after
+    24 full blocks. The price of disk tolerance is more startup time
+    and up to 192 KiB of ordinary RAM in addition to the song.
+-6. [IRQ](cctsound.asm#L388) checks the head deadline. If it is five
++6. [IRQ](cctsound.asm#L391) checks the head deadline. If it is five
+    ticks away, Clock counts down five ticks on our private packet.
+-   [Copy](cctsound.asm#L568) fetches eight records at a time, restoring
+-   system slot 5 before using the stack. [WriteChip](cctsound.asm#L629)
++   [Copy](cctsound.asm#L571) fetches eight records at a time, restoring
++   system slot 5 before using the stack. [WriteChip](cctsound.asm#L632)
+    returns the live MPI selection after each write so a floppy can use
+    its slot. A full pass leaves the rest for the next tick.
+ 
+ ## Why a group of OPL writes can share a deadline
+ 
+-Follow [VGM_CMD_CHIP_2](cct_os9.asm#L1186) through the first write of
++Follow [VGM_CMD_CHIP_2](cct_os9.asm#L1261) through the first write of
+ `5F 40 10  5F 41 11  62`. The first three bytes queue register
+-`$40` with value `$10` on bank 1. [CCT_OPL_MORE](cct_os9.asm#L1601)
++`$40` with value `$10` on bank 1. [CCT_OPL_MORE](cct_os9.asm#L1676)
+ sees another `$5F`. With no wait between them, it appends register
+ `$41` and value `$11` with the same bank and deadline. Both writes
+ still reach the chip in order. Y now points at `$62`, so the original
+@@ -173,13 +173,13 @@
+ 
+ ## What if a key-on and its key-off are both late?
+ 
+-Follow [CheckTime](cctsound.asm#L423) with a key-on due at tick 10
++Follow [CheckTime](cctsound.asm#L426) with a key-on due at tick 10
+ and a key-off due at tick 14. A large setup takes four passes. When
+ the clock reaches tick 14, sending both writes together would barely
+ give the note time to start. The first due record sets a cutoff of 13.
+ The key-on goes out now. The key-off stays at the front of the queue.
+ 
+-[Space](cctsound.asm#L512) compares that held deadline with the first
++[Space](cctsound.asm#L515) compares that held deadline with the first
+ deadline served this pass. A one-tick retry would give this note just
+ 17 ms. Here the gap was four ticks, so Clock calls us three ticks later,
+ at tick 17. The note gets about 50 of its intended 67 ms. If we first
+@@ -198,7 +198,7 @@
+ hold both channels until 19. Instead they go out at 18. The first
+ note keeps its three ticks. The next two still lose a tick of accuracy.
+ 
+-[Start](cctsound.asm#L355) clears Extended at each track. Space saves
++[Start](cctsound.asm#L358) clears Extended at each track. Space saves
+ a retry of two or three there. IRQ shifts that byte right once per
+ pass, so either value becomes one and then zero. Only a held, already
+ due write uses this flag. Ordinary waits still use the full countdown.
+@@ -214,13 +214,36 @@
+ without inserting a delay after every write. A late note can still
+ be short, and very old writes can still arrive together.
+ 
++## Browse while the music plays
++
++Start in a foreground CoWin Shell. [CCT_Interactive](cctpanel.inc#L8)
++checks the launch hint and console paths. The player reads keys only
++in the interactive mode. [CCT_Panel](cctpanel.inc#L102) checks the
++driver clock after a queue handoff or sleep. The decoder can be far
++ahead of the music, so the bar follows the clock. The high byte of
++status X is now the number of ready blocks. The low byte is the state.
++Use both modules from this build.
++
++Press B. In [CCT_Scan](cctbrowse.inc#L234) follow one directory entry
++from RBF to the list. Up and Down move the cursor. Right or Enter
++opens a folder, Left goes up. B returns without changing songs.
++Enter on a song asks [CCT_Select](cctbrowse.inc#L356) to check its
++header before requesting a stop. [CCT_Switch](cctbrowse.inc#L402)
++reuses the loader after cleanup. The new selection plays once.
++Auto Play and Next describe the remaining M3U entries.
++
+ ## Who stops the music?
+ 
+-[CCT_FINISH](cct_os9.asm#L1733) waits for the last rest and the driver's
++Q opens the quit prompt. S stops. F closes the panel and lets this
++track finish without advancing. The foreground process keeps its
++queue and Shell waits for it. Use & at launch for a free prompt.
++
++
++[CCT_FINISH](cct_os9.asm#L1823) waits for the last rest and the driver's
+ mute before advancing the playlist. BREAK or an external `S$Intrpt`
+ cancels the remaining music. The driver silences the chip and restores
+ the audio bit and any saved PSG control. The player releases the song
+-blocks. [Release](cctinstall.inc#L292) calls [Shutdown](cctsound.asm#L87)
++blocks. [Release](cctinstall.inc#L326) calls [Shutdown](cctsound.asm#L90)
+ to free the queue and remove the timer and poll entry before returning
+ the pages. A concurrent launch can fail with 237 before it reaches
+ the ownership check. The first player keeps the chip. An empty running

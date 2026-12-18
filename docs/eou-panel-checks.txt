@@ -1,0 +1,15 @@
+PASS ui-browse  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w32-6  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w40-4  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w32-1  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS ui-switch  [246, 13] ordered writes, expected keys, ownership and teardown
+PASS ui-finish  [520] ordered writes, expected keys, ownership and teardown
+PASS ui-panel  [194, 13] ordered writes, expected keys, ownership and teardown
+PASS invalid  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS collect  0 expected 237, 9 completions, 3200 reads, restored maps
+PASS busy  2 attachment attempts, 84.613 s to fill, 2202/3200 reads during playback, replay and snapshots checked
+PASS dense  2 attachment attempts, 92.620 s to fill, 2113/3200 reads during playback, replay and snapshots checked
+busy  131860 ordered writes, 0 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+dense  131860 ordered writes, 0 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+PASS double22  263720 ordered writes, 6166/6400 reads during playback, 141 refills, minimum 23 ready at publication
+  peak 51.377 ms at 90.000 s (write 33026), p95 33.304 ms, earliest -50.881 ms, max callback 2.659 ms, writes per burst → callbacks {61: 3, 86: 4, 25: 2}
