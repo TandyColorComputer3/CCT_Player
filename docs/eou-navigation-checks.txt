@@ -1,0 +1,29 @@
+PASS build/nav0/cycles  2 attachment attempts, 84.613 s to fill, 2202/3200 reads during playback, replay and snapshots checked
+131860 ordered writes, minimum 21 blocks at refill
+peak 51.352 ms at 90.000 s (write 33026), p95 38.306 ms, earliest -25.473 ms, max callback 2.655 ms, writes per burst → callbacks {61: 3, 86: 4, 25: 2}
+input seconds: first five peak 4.209, all 15 median 2.277, peak 5.772
+  1.234 4.209 1.244 3.370 0.595 1.450 2.824 1.543 3.512 4.480 3.064 2.046 2.277 5.772 1.454
+frame seconds: first five peak 4.268, all 15 median 3.098, peak 5.938
+  1.397 4.268 1.419 4.187 0.640 2.373 3.781 1.712 4.543 5.318 3.232 2.106 3.098 5.938 1.509
+PASS build/nav240/cycles  5 attachment attempts, 84.396 s to fill, 2153/3200 reads during playback, replay and snapshots checked
+131860 ordered writes, minimum 17 blocks at refill
+peak 51.307 ms at 90.000 s (write 33026), p95 38.255 ms, earliest -25.522 ms, max callback 2.655 ms, writes per burst → callbacks {61: 3, 86: 4, 25: 2}
+input seconds: first five peak 0.988, all 15 median 0.521, peak 1.068
+  0.585 0.988 0.521 0.320 0.495 1.068 0.230 0.895 0.204 0.219 0.460 0.232 0.950 0.919 0.699
+frame seconds: first five peak 1.840, all 15 median 1.235, peak 1.873
+  0.753 1.840 0.690 1.241 1.443 1.235 0.293 1.718 1.023 0.267 1.277 0.636 1.873 1.739 0.748
+PASS ui-browse  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w32-6  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w40-4  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w32-1  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS ui-switch  [246, 13] ordered writes, expected keys, ownership and teardown
+PASS ui-finish  [520] ordered writes, expected keys, ownership and teardown
+PASS ui-panel  [194, 13] ordered writes, expected keys, ownership and teardown
+PASS invalid  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS collect  0 expected 237, 9 completions, 3200 reads, restored maps
+PASS busy  5 attachment attempts, 84.396 s to fill, 2153/3200 reads during playback, replay and snapshots checked
+PASS dense  2 attachment attempts, 76.909 s to fill, 2260/3200 reads during playback, replay and snapshots checked
+busy  131860 ordered writes, 0 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+dense  131860 ordered writes, 0 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+PASS double22  263720 ordered writes, 6165/6400 reads during playback, 141 refills, minimum 23 ready at publication
+  peak 51.377 ms at 90.000 s (write 33026), p95 33.306 ms, earliest -50.880 ms, max callback 2.659 ms, writes per burst → callbacks {61: 3, 86: 4, 25: 2}

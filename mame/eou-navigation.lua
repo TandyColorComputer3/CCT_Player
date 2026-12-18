@@ -1,0 +1,25 @@
+return function(on)
+ on(112,'@before')
+ on(132,'/h1/cctplay /h1/Music/Neon.vgm')
+ on(114,'load /h1/diskstress')
+ on(120,'diskstress /h1/huge &')
+ for i=0,2 do
+  local t=254+i*65
+  on(t,'!b')
+  on(t+7,'@list'..i)
+  on(t+12,'!{DOWN}')
+  on(t+20,'!{RIGHT}')
+  on(t+29,'@child'..i)
+  on(t+38,'!{LEFT}')
+  on(t+48,'@parent'..i)
+  on(t+58,'!b')
+  on(t+63,'@back'..i)
+ end
+ on(498,'@endplay')
+ on(700,'unlink diskstress')
+ on(710,'@after')
+ on(715,'dir /h1')
+ on(725,'@settled')
+ on(730,'/h1/cctplay /h1/single')
+ on(743,'@replay')
+end

@@ -1,0 +1,165 @@
+diff --git a/cct_os9.asm b/cct_os9.asm
+--- a/cct_os9.asm
++++ b/cct_os9.asm
+@@ -145,6 +145,7 @@
+ uiCCT             rmb 1
+ uiBarRest         rmb 2
+ uiLimit           rmb 1
++uiCheck           rmb 2        ; next input check, bytes from start of queue block
+ uiEnd             equ .
+       ifgt uiEnd-256
+       error UI exceeds direct page
+@@ -1734,6 +1735,14 @@
+       stx   <queueBase
+       leay  CCT_Bytes-CCT_Record,X  ; CCT_PUT writes the final record
+       sty   <queueLast
++; uiRows stays zero during initial fill and for background jobs.
++; $FFFF is beyond the end of every block, so both skip mid-block I/O.
++      ldd   #$FFFF
++      tst   <uiRows
++      beq   CCT_SET_CHECK
++      ldd   #CCT_KeyStep
++CCT_SET_CHECK
++      std   <uiCheck
+ CCT_PUT
+       ldd   <songTick
+       ldy   <samplesLeft
+@@ -1753,7 +1762,15 @@
+       tfr   X,D
+       subd  <queueBase
+       cmpd  #CCT_Bytes
+-      blo   CCT_ACCEPTED
++      bhs   CCT_PUBLISH
++; A disk reader can stretch a single 1,600-record refill over
++; several seconds. Check between groups, never in the tight OPL
++; copy loop. D is already the byte offset. A group can cross
++; a checkpoint, so compare for >= instead of exact equality.
++CCT_KeyStep equ 240*CCT_Record
++      cmpd  <uiCheck
++      bhs   CCT_MID_BLOCK
++      bra   CCT_ACCEPTED
+ CCT_PUBLISH
+       bsr   CCT_CLEAR_QUEUE
+       bcs   CCT_QUEUE_ERROR
+@@ -1766,10 +1783,10 @@
+       ldb   #CCT_Publish
+       os9   CCT_Service
+       bcs   CCT_QUEUE_ERROR
+-; Under disk load a refill can take several seconds. Do not wait
+-; for a completely full queue before checking the keys again.
+-; At this point the clock owns the block and our mapping is gone.
+-; Leave at least half the queue in reserve for the next refill.
++; After publication the driver owns the block. A mid-block check
++; joins here with the partial block still mapped by the producer.
++; Both defer panel work if fewer than half the blocks are ready.
++CCT_CHECK_KEYS
+       tst   <uiActive
+       beq   CCT_ACCEPTED
+       lda   #12
+@@ -1782,6 +1799,32 @@
+ CCT_QUEUE_CANCEL
+       orcc  #1
+       puls  B,X,Y,PC
++
++*******************************************************************************
++* Checking the keyboard while filling a block
++*
++* At 240 records we make at most six extra checks per block. In the
++* disk-first test the slowest of five keys reached the handler in
++* 0.99 s instead of 4.21 s. This is a spacing in records, not a timer.
++* Avoid repainting on every check. Only an open directory needs
++* work without a key. SS.Ready reports no input by setting carry.
++*
++* User state. D = bytes filled. queueNext holds the write cursor.
++* CCT_QUEUE saved B,X,Y. D,X,Y and flags scratch, U preserved.
++* Return via CCT_ACCEPTED with carry clear. The panel may set
++* abortFlag. Normal cancellation unmaps the unfinished block.
++*******************************************************************************
++CCT_MID_BLOCK
++      addd  #CCT_KeyStep
++      std   <uiCheck
++      tst   <uiActive
++      beq   CCT_ACCEPTED
++      tst   <uiDir
++      bpl   CCT_CHECK_KEYS
++      ldd   #SS.Ready
++      os9   I$GetStt
++      bcs   CCT_ACCEPTED
++      bra   CCT_CHECK_KEYS
+ 
+ ; Release our view, leaving the physical block with the driver.
+ ; User state, B and flags report any OS error. Preserve X,Y,U.
+diff --git a/MULTITASKING.md b/MULTITASKING.md
+--- a/MULTITASKING.md
++++ b/MULTITASKING.md
+@@ -35,7 +35,7 @@
+ ```
+ 
+ The example below makes that song. Use your usual execution directory
+-for normal use. [CCT_OPEN_SOUND](cct_os9.asm#L1887) loads `cctsound`
++for normal use. [CCT_OPEN_SOUND](cct_os9.asm#L1930) loads `cctsound`
+ on demand. It contains a driver and the [cctq descriptor](cctq.asm).
+ Bundling the driver with the larger program required a second system
+ mapping and returned error 237 on stock EOU. The separate file keeps
+@@ -56,12 +56,12 @@
+   loads. If a widget opened during playback holds even one page there,
+   the next launch can fail despite plenty of free physical RAM.
+ 
+-Follow [CCT_OPEN_SOUND](cct_os9.asm#L1887) into [Attach](cctinstall.inc#L29).
++Follow [CCT_OPEN_SOUND](cct_os9.asm#L1930) into [Attach](cctinstall.inc#L29).
+ I$Attach skips the SCF input buffer. IOMan owns one page for the
+ device. Attach points the temporary service at the linked driver.
+ On a busy desktop the disk reader can need both other pages.
+ 
+-[CCT_CLAIM](cct_os9.asm#L1923) calls [Install](cctinstall.inc#L81).
++[CCT_CLAIM](cct_os9.asm#L1966) calls [Install](cctinstall.inc#L81).
+ It verifies the caller and device, then asks for one page for the
+ service. If memory is short, the player detaches and yields before
+ retrying. Only error 207 is retried, up to 16 attempts in total.
+@@ -134,11 +134,11 @@
+    `vgmBufferEndPtr`, `VGM_GET_RAM_BLOCK` maps the next block without
+    losing A. The last block ends at its actual byte count.
+ 3. With the value in B, `CCT_WRITE_PSG` passes the pair to
+-   [CCT_QUEUE](cct_os9.asm#L1713). Each [five-byte record](cct.d) holds
++   [CCT_QUEUE](cct_os9.asm#L1714). Each [five-byte record](cct.d) holds
+    a deadline, an operation, a register and a value. The PSG, GMC and
+    both OPL banks share this path.
+-4. [VGM_YM2149_WAIT_SAMPLES](cct_os9.asm#L1496) calls
+-   [CCT_WAIT_SAMPLES](cct_os9.asm#L1601). At 60 Hz, 400 plus 335 samples
++4. [VGM_YM2149_WAIT_SAMPLES](cct_os9.asm#L1497) calls
++   [CCT_WAIT_SAMPLES](cct_os9.asm#L1602). At 60 Hz, 400 plus 335 samples
+    make one nominal tick. The NTSC CoCo clock actually takes about 736
+    samples per tick. After 400 samples a write rounds up to tick 1.
+    After another 335 the total is 735 and the next write also goes to
+@@ -158,9 +158,9 @@
+ 
+ ## Why a group of OPL writes can share a deadline
+ 
+-Follow [VGM_CMD_CHIP_2](cct_os9.asm#L1261) through the first write of
++Follow [VGM_CMD_CHIP_2](cct_os9.asm#L1262) through the first write of
+ `5F 40 10  5F 41 11  62`. The first three bytes queue register
+-`$40` with value `$10` on bank 1. [CCT_OPL_MORE](cct_os9.asm#L1676)
++`$40` with value `$10` on bank 1. [CCT_OPL_MORE](cct_os9.asm#L1677)
+ sees another `$5F`. With no wait between them, it appends register
+ `$41` and value `$11` with the same bank and deadline. Both writes
+ still reach the chip in order. Y now points at `$62`, so the original
+@@ -219,7 +219,9 @@
+ Start in a foreground CoWin Shell. [CCT_Interactive](cctpanel.inc#L8)
+ checks the launch hint and console paths. The player reads keys only
+ in the interactive mode. [CCT_Panel](cctpanel.inc#L102) checks the
+-driver clock after a queue handoff or sleep. The decoder can be far
++driver clock after a queue handoff or sleep. During a long refill,
++[CCT_MID_BLOCK](cct_os9.asm#L1817) also checks for a key or an open
++directory. The partial block stays private until publication. The decoder can be far
+ ahead of the music, so the bar follows the clock. The high byte of
+ status X is now the number of ready blocks. The low byte is the state.
+ Use both modules from this build.
+@@ -239,7 +241,7 @@
+ queue and Shell waits for it. Use & at launch for a free prompt.
+ 
+ 
+-[CCT_FINISH](cct_os9.asm#L1823) waits for the last rest and the driver's
++[CCT_FINISH](cct_os9.asm#L1866) waits for the last rest and the driver's
+ mute before advancing the playlist. BREAK or an external `S$Intrpt`
+ cancels the remaining music. The driver silences the chip and restores
+ the audio bit and any saved PSG control. The player releases the song
