@@ -1,0 +1,12 @@
+sgmc 3 starts, 1 natural endings, 1 teardowns, audio peak-to-peak [11202, 10343, 10403] MPI restores 3273
+  matched Mega Mini music writes [150, 830, 2285]
+spsg 3 starts, 1 natural endings, 1 teardowns, audio peak-to-peak [46427, 46106, 46726] MPI restores 3642
+  matched Mega Mini music writes [1895, 1400, 339]
+say 5 starts, 3 natural endings, 1 teardowns, audio peak-to-peak [21017, 37958, 41773] MPI restores 1499
+  matched Mega Mini music writes [630, 266, 154, 247, 190]
+sboth 8 starts, 2 natural endings, 3 teardowns, audio peak-to-peak [9496, 10492, 11095, 46487, 46204] MPI restores 5151
+sswap 3 starts, 1 natural endings, 2 teardowns, audio peak-to-peak [11081, 46591] MPI restores 2708
+sbase 1 starts, 0 natural endings, 2 teardowns, audio peak-to-peak [] MPI restores 429
+sabsent 3 starts, 1 natural endings, 2 teardowns, audio peak-to-peak [] MPI restores 2895
+snoopl 2 starts, 0 natural endings, 1 teardowns, audio peak-to-peak [] MPI restores 2814
+All captures match expected observations, including silent starts without the required chip.
