@@ -10,7 +10,7 @@ export GIT_CEILING_DIRECTORIES
 stage=${1:-handoff}
 target=$stage
 case "$stage" in
-    panel-v1|panel-v2|finish|stay|edge|hold|skip) target=panel ;;
+    panel-v1|panel-v2|finish|stay|edge|hold|skip|seek) target=panel ;;
     base|207|246|bursts|gates|duration|cap|launch|handoff|panel) ;;
     *) echo "Unknown checkpoint: $stage" >&2; exit 2 ;;
 esac
@@ -34,17 +34,18 @@ if [ "$target" = panel ] && [ "$stage" != panel-v1 ] && [ "$stage" != panel-v2 ]
     git apply --no-index --directory="$out" tools/cct-eou-display.patch
 fi
 # Each interactive milestone builds on the previous one. Only finish
-# changes service ownership. All later displays use that same driver.
+# changes service ownership. Seek also returns the clock byte in status A.
 case "$stage" in
-    finish|stay|edge|hold|skip)
+    finish|stay|edge|hold|skip|seek)
         cp tools/cctlifetime.inc "$out/"
         git apply --no-index --directory="$out" tools/cct-eou-lifetime.patch
-        for patch in stay edge hold skip; do
+        for patch in stay edge hold skip seek; do
             [ "$stage" != finish ] || break
             git apply --no-index --directory="$out" "tools/cct-eou-$patch.patch"
             [ "$stage" != "$patch" ] || break
         done
         ;;
 esac
+if [ "$stage" = seek ]; then cp tools/cctseek.inc "$out/"; fi
 (cd "$out" && sh build.sh)
 printf '%s\n' "$out"

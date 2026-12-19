@@ -1,0 +1,713 @@
+diff --git a/cct_os9.asm b/cct_os9.asm
+--- a/cct_os9.asm
++++ b/cct_os9.asm
+@@ -152,6 +152,17 @@
+ uiTop             rmb 1         ; first visible directory index
+ uiMove            rmb 1         ; previous selection plus one, zero if none
+ uiIdle            rmb 1         ; no active song, still choosing music
++uiArrow           rmb 1         ; pending main-view key, 8 or 9
++uiTarget          rmb 2         ; preview only, the clock still advances
++uiMark            rmb 1         ; NTSC down counter on first press or last step
++uiClock           rmb 1
++uiWrap            rmb 1         ; high byte of decoded tick count for CCT
++uiRepeat          rmb 1         ; ignore queued repeats after a hold
++seekBase          rmb 2         ; whole seconds skipped in this decode
++uiSeeking         rmb 1         ; preview active until key release
++seekLeft          rmb 2         ; whole seconds still to decode silently
++seekLoops         rmb 1         ; original repeat count
++seekLatch         rmb 1         ; last SN76489 latch index
+ uiEnd             equ .
+       ifgt uiEnd-256
+       error UI exceeds direct page
+@@ -1066,6 +1077,6 @@
+       lbeq  INVALID_FILE_ERROR_EXIT
+       cmpb  #$03
+       lbhi  INVALID_FILE_ERROR_EXIT
+-      blo  	CCT_LOADER_SAVE_CHIPTYPE 	; since its not file for cocoPSG, skip checking clock speed
++      blo   CCT_LOADER_CHECK_FOR_MMMPI
+       ; if here, the number was $03 meaning its for cocopsg
+       clr 	<psgClock 		; set default for 2 mhz unless we find out otherwise
+@@ -1076,4 +1087,6 @@
+       sta  	<psgClock
+       bra  	CCT_LOADER_SAVE_CHIPTYPE
+
++; B still holds OPL3 (1) or OPL2 (2). Use the same detection result
++; as VGM before allocating the song. No new probe or bus selection.
+ CCT_LOADER_CHECK_FOR_MMMPI
+@@ -1673,7 +1686,13 @@
+       leax  1,X
+ CCT_KEEP_FRACTION
+       std   <samplesLeft
++      cmpx  <songTick
++      bhs   CCT_SaveTick
++      inc   <uiWrap
++CCT_SaveTick
+       stx   <songTick
++      ldd   <seekLeft
++      lbne  CCT_SeekWait       ; consumes the saved X just like the normal path
+       tfr   X,D
+       puls  X
+       subd  <lastEvent
+@@ -1770,6 +1789,8 @@
+ ; the fraction in samplesLeft for the next wait.
+ CCT_QUEUE
+       pshs  B,X,Y
++      ldx   <seekLeft
++      lbne  CCT_Remember
+       ldx   <queueNext
+       bne   CCT_PUT
+ CCT_BORROW
+@@ -1863,7 +1884,7 @@
+ * At 240 records we make at most six extra checks per block. In the
+ * disk-first test the slowest of five keys reached the handler in
+ * 0.99 s instead of 4.21 s. This is a spacing in records, not a timer.
+-* Avoid repainting on every check. Only an open directory needs
++* Avoid repainting on every check. A held arrow or open directory needs
+ * work without a key. SS.Ready reports no input by setting carry.
+ *
+ * User state. D = bytes filled. queueNext holds the write cursor.
+@@ -1876,6 +1897,8 @@
+       std   <uiCheck
+       tst   <uiActive
+       beq   CCT_ACCEPTED
++      tst   <uiArrow
++      bne   CCT_CHECK_KEYS
+       tst   <uiDir
+       bpl   CCT_CHECK_KEYS
+       ldd   #SS.Ready
+@@ -1921,8 +1944,13 @@
+ *******************************************************************************
+ ; User state. D,X,Y scratch. U preserved. Errors set abortFlag.
+ CCT_FINISH
++; An unknown-length song can end before a forward target.
++; End normally without emitting the skipped register history.
++      clr   <seekLeft
++      clr   <seekLeft+1
+       tst   <abortFlag
+       bne   CCT_CANCEL
++      lbsr  CCT_Duration
+       ldb   #CCT_End
+       lbsr  CCT_QUEUE
+       bcs   CCT_CANCEL
+@@ -2079,6 +2107,7 @@
+       lbcs  CCT_OPEN_ERROR
+       clra
+       clrb
++      clr   <uiWrap
+       std   <songTick
+       std   <samplesLeft
+       std   <lastEvent
+@@ -2250,6 +2279,11 @@
+       lbsr  CCT_UNMAP_BLOCK
+       lbcs  UNKNOWN_ERROR_EXIT
+ CCT_PLAY_RESULT
++; Seek reuses the loaded song. Only the old mappings and queue
++; had to go. Never override a signal or a failed sound service.
++      lda   <uiChange
++      cmpa  #2
++      lbeq  CCT_SeekBegin
+       tst   <uiChange
+       bne   EXIT_DEALLOCATE_RAM
+       tst   <abortFlag
+@@ -3569,5 +3603,6 @@
+       include cct-window.inc
+       include cctpanel.inc
+       include cctbrowse.inc
++      include cctseek.inc
+ PAUSE_5_CYCLES
+ *************************************************************************************
+diff --git a/cct.d b/cct.d
+--- a/cct.d
++++ b/cct.d
+@@ -22,7 +22,7 @@
+ CCT_Gap        equ   $85      ; advance across a long rest without a write
+ CCT_Prepare    equ   $86      ; X = slot:chip, Y = Mega Mini present:PSG clock
+ CCT_Stop       equ   $87      ; X = 0, or 1 if queue unmap failed
+-CCT_Status     equ   $80      ; X = block count:state, Y = score tick
++CCT_Status     equ   $80      ; A = D.Tick, X = count:state, Y = score tick
+ CCT_Idle       equ   0
+ CCT_Filling    equ   1
+ CCT_Running    equ   2
+diff --git a/cctsound.asm b/cctsound.asm
+--- a/cctsound.asm
++++ b/cctsound.asm
+@@ -76,7 +76,16 @@
+       cmpa #CCT_Stop
+       lbeq Cancel
+       cmpa #CCT_Status
+-      lbne Unknown
++      beq ReadStatus
++      comb                     ; carry set
++      ldb #E$UnkSvc
++      rts
++ReadStatus
++; A held key needs wall time even when the score is resting.
++; Return the NTSC clock's down counter in saved A. System state,
++; DP = kernel page. This byte is for the panel only, never IRQ.
++      lda <D.Tick
++      sta R$A,Y
+ ; Return the ready count in the formerly zero high byte of X.
+ ; The low byte remains the playback state. IRQ may consume a block
+ ; between these reads. Only the display uses Count as a hint.
+@@ -137,7 +146,7 @@
+       bcs Return
+       inc HasIRQ,U
+       ldd #1
+-      ldx #1
++      tfr D,X
+       leay Packet,U
+       os9 F$VIRQ
+       bcc Ready
+@@ -168,8 +177,6 @@
+       clr HasIRQ,U
+       bra OK
+
+-Unknown ldb #E$UnkSvc
+-      bra Error
+ Invalid ldb #E$BMode
+       bra Error
+ Busy  ldb #E$DevBsy
+@@ -320,7 +327,6 @@
+ GiveBlock
+       std R$X,Y
+       clrb
+-      rts
+ ReturnBlock
+       rts
+
+diff --git a/cctpanel.inc b/cctpanel.inc
+--- a/cctpanel.inc
++++ b/cctpanel.inc
+@@ -31,8 +31,13 @@
+ ; Keep the playlist cursor on the current item until natural completion.
+ ; U = player data, D/X/Y and flags scratch. Folder lookahead may read disk.
+ CCT_PanelStart
++      lda vgmLoopCount,U
++      sta <seekLoops
++      clr <uiArrow
++      clr <uiSeeking
+       clra
+       clrb
++      std <seekBase
+       std <uiLastTick
+       std <uiFraction
+       std <uiSecond
+@@ -110,6 +115,7 @@
+       pshs A
+       ldb #CCT_Status
+       os9 CCT_Service
++      sta <uiClock
+       tfr X,D                  ; A = queued blocks, B = state
+       bcc PanelReady
+       leas 1,S
+@@ -138,6 +144,10 @@
+       std <uiFraction
+ PanelInput
+       bsr CCT_ReadKey
++      tst <uiArrow
++      beq PanelReadDone
++      lbsr CCT_Held
++PanelReadDone
+       tst <abortFlag
+       bne PanelReturn
+       lda <uiMode
+@@ -148,7 +158,18 @@
+       lda <uiDirty
+       ora <uiTick
+       ora <uiMove
+-      lbne CCT_Draw
++      beq PanelReturn
++; Borrow the display time for just this frame. Pressing Q or B
++; during a preview leaves the real score clock intact.
++      tst <uiSeeking
++      lbeq CCT_Draw
++      ldd <uiSecond
++      pshs D
++      ldd <uiTarget
++      std <uiSecond
++      lbsr CCT_Draw
++      puls D
++      std <uiSecond
+ PanelReturn
+       rts
+
+@@ -159,7 +180,10 @@
+ CCT_ReadKey
+       ldd #SS.Ready
+       os9 I$GetStt
+-      bcs PanelReturn
++      bcc PanelHasKey
++      clr <uiRepeat
++      rts
++PanelHasKey
+       leax uiOptions,U
+       ldd #SS.Opt
+       os9 I$GetStt
+@@ -186,6 +210,9 @@
+ ; B is an ordinary key. In the prompt it restores the previous
+ ; view, including an unfinished scan. Only S and F commit a quit.
+       lda <uiKey
++      cmpa <uiRepeat
++      beq PanelReturn
++      clr <uiRepeat
+       lbsr CONVERT_UPPERCASE
+       ldb <uiMode
+       cmpb #1
+@@ -200,10 +227,12 @@
+       tstb
+       bne PanelCommand
+       cmpa #8
+-      lbeq CCT_Previous
++      lbeq CCT_Arrow
+       cmpa #9
+-      lbeq CCT_NextSong
++      lbeq CCT_Arrow
+ PanelCommand
++      clr <uiArrow
++      clr <uiSeeking
+       inc <uiDirty
+       cmpb #2
+       beq PanelAnswer
+diff --git a/cctbrowse.inc b/cctbrowse.inc
+--- a/cctbrowse.inc
++++ b/cctbrowse.inc
+@@ -59,31 +59,24 @@
+       clr uiRemember,U
+       lbra CCT_OpenDir
+
+-; Up/down move within the cached rows. Enter on a directory and
+-; right arrow open it. Left goes up. Moving the cursor never queues
+-; a song. B closes the browser. Q is handled by Panel.
++; Up/Down move one row. Enter opens a directory (including "..")
++; or starts a song. Left/Right only move the highlight.
+ CCT_BrowseKey
+-      cmpa #8
+-      lbeq CCT_Parent
+       tst <uiCount
+       beq BrowseDone
++      cmpa #8
++      lbeq CCT_PageLeft
+       cmpa #9
+-      beq BrowseRight
++      lbeq CCT_PageRight
+       cmpa #13
+       bne BrowseDone
+-BrowseRight
+-      pshs A
+       ldb <uiChoice
+       lbsr CCT_Name
+-      puls A
+       ldb ,X
+       cmpb #2
+       lbeq CCT_Parent
+       tstb
+-      bne BrowseFolder
+-      cmpa #13
+-      bne BrowseDone
+-      lbra CCT_Select
++      lbeq CCT_Select
+ BrowseFolder
+       lbsr CCT_Join
+       lbcs BrowseProblem
+@@ -134,7 +127,7 @@
+       leay uiLocation,U
+       pshs Y
+       cmpx ,S++
+-      beq BrowseDone
++      lbeq BrowseDone
+       bra ParentTrim
+ ParentRelative
+       lda ,X
+@@ -227,13 +220,46 @@
+       leax D,X
+       rts
+
+-; At most one RBF record per queue pause. SS.FDInf asks RBF for
+-; one attribute byte using the directory entry's 24-bit sector.
+-; File names end with bit 7 set, never send that bit to CoWin.
+-; A missing entry, full cache or read error cannot abort playback.
++*******************************************************************************
++* Read the first screen together. Five names plus a spare let Down
++* move immediately. The two dot records make seven reads at most.
++* Later passes read one entry only when the cursor needs a neighbour
++* or Parent is still finding the folder we left. An open path keeps
++* the RBF position until EOF, a view change or final cleanup.
++*
++* User state, U = data, D/X/Y/CC scratch. No disk calls from IRQ.
++* SS.FDInf looks up the attribute byte by the entry's 24-bit sector.
++* A failed read closes this path without stopping the song.
++*******************************************************************************
+ CCT_Scan
++      tst <uiDir
++      bmi ScanReturn
++      lda <uiCount
++      beq ScanFirst
++      cmpa #6
++      blo ScanOne
++      tst uiRemember,U
++      bne ScanOne
++      suba <uiChoice
++      cmpa #2
++      blo ScanOne
++ScanReturn
++      rts
++ScanFirst
++      ldb #7
++ScanBatch
++      pshs B
++      bsr ScanOne
++      puls B
++      tst <uiDir
++      bmi ScanReturn
++      tst <abortFlag
++      bne ScanReturn
++      decb
++      bne ScanBatch
++      rts
++ScanOne
+       lda <uiDir
+-      bmi DirClosed
+       leax uiEntry,U
+       ldy #DIR.SZ
+       os9 I$Read
+@@ -241,9 +267,9 @@
+       cmpy #DIR.SZ
+       lbne ScanBad
+       lda ,X
+-      beq DirClosed
++      beq ScanReturn
+       cmpa #$AE
+-      beq DirClosed
++      beq ScanReturn
+       lda DIR.FD,X
+       ldb #1
+       tfr D,Y
+@@ -256,7 +282,7 @@
+       puls U
+       lbcs ScanBad
+       ldb <uiCount
+-      bsr CCT_Name
++      lbsr CCT_Name
+       tfr X,Y
+       clr ,Y
+       tst uiAttr,U
+@@ -281,12 +307,14 @@
+       bne ScanMatch
+       lda <uiCount
+       sta <uiChoice
++      clr uiRemember,U
++      inc <uiDirty
+ ScanAdd
+       inc <uiCount
+       lda <uiCount
+       cmpa #96
+       bhs ScanLimit
+-      cmpa #5
++      cmpa #6
+       bhs DirQuiet
+       inc <uiDirty
+ DirQuiet
+@@ -393,6 +421,12 @@
+       beq SelectBad
+       cmpa #3
+       bhi SelectBad
++; Leave a playing PSG or GMC song alone if the requested CCT needs
++; an absent OPL. Folder lookahead uses the same probe as Enter.
++      beq ProbeBlocks
++      tst <oplDetectFlag
++      beq SelectBad
++ProbeBlocks
+       lda 30,X
+       beq SelectBad
+ ProbeGood
+@@ -945,7 +979,7 @@
+ * User state. The clock is stopped, the chip restored and the song's
+ * mapped blocks released. Keep the session and reusable queue as
+ * between playlist entries. No clock polling. Sleep between input
+-* checks, advancing an unfinished directory one record at a time.
++* checks, reading directory records only on demand.
+ * U remains player data. D/X/Y/flags scratch. Does not return.
+ *******************************************************************************
+ CCT_IdleBrowse
+@@ -966,3 +1000,59 @@
+ IdleExit
+       lbsr CCT_PanelEnd
+       lbra EXIT_CLOSE_ALL_PATHS
++
++*******************************************************************************
++* First jump to the visible edge. At the edge step five entries,
++* even on a short screen. A one-line view has only one visible name.
++* User state, U = player, D/X/Y/CC scratch. PanelCommand has requested
++* a full frame because the two-marker shortcut moves just one row.
++* ScanOne consumes a single RBF record. Bound extra reads to five
++* per press so queue service gets another turn even in a sparse folder.
++*******************************************************************************
++CCT_PageLeft
++      lda <uiTop
++      ldb <uiRows
++      cmpb #3
++      blo PageBack
++      cmpa <uiChoice
++      blo PageSelect
++PageBack
++      lda <uiChoice
++      suba #5
++      bcc PageSelect
++      clra
++      bra PageSelect
++CCT_PageRight
++      lda <uiRows
++      cmpa #3
++      blo PageAhead
++      suba #2                  ; header plus zero-based last row
++      adda <uiTop
++      cmpa <uiChoice
++      bhi PageLoad
++PageAhead
++      lda <uiChoice
++      adda #5
++PageLoad
++      ldb #5
++PageRead
++      cmpa <uiCount
++      blo PageSelect
++      tst <uiDir
++      bmi PageLast
++      pshs D
++      lbsr ScanOne
++      puls D
++      tst <abortFlag
++      bne PageDone
++      decb
++      bne PageRead
++      cmpa <uiCount
++      blo PageSelect
++PageLast
++      lda <uiCount
++      deca
++PageSelect
++      sta <uiChoice
++PageDone
++      rts
+diff --git a/MULTITASKING.md b/MULTITASKING.md
+--- a/MULTITASKING.md
++++ b/MULTITASKING.md
+@@ -35,7 +35,7 @@
+ ```
+
+ The example below makes that song. Use your usual execution directory
+-for normal use. [CCT_OPEN_SOUND](cct_os9.asm#L1990) loads `cctsound`
++for normal use. [CCT_OPEN_SOUND](cct_os9.asm#L2018) loads `cctsound`
+ on demand. It contains a driver and the [cctq descriptor](cctq.asm).
+ Bundling the driver with the larger program required a second system
+ mapping and returned error 237 on stock EOU. The separate file keeps
+@@ -56,12 +56,12 @@
+   loads. If a widget opened during playback holds even one page there,
+   the next launch can fail despite plenty of free physical RAM.
+
+-Follow [CCT_OPEN_SOUND](cct_os9.asm#L1990) into [Attach](cctinstall.inc#L29).
++Follow [CCT_OPEN_SOUND](cct_os9.asm#L2018) into [Attach](cctinstall.inc#L29).
+ I$Attach skips the SCF input buffer. IOMan owns one page for the
+ device. Attach points the temporary service at the linked driver.
+ On a busy desktop the disk reader can need both other pages.
+
+-[CCT_CLAIM](cct_os9.asm#L2034) calls [Install](cctinstall.inc#L81).
++[CCT_CLAIM](cct_os9.asm#L2062) calls [Install](cctinstall.inc#L81).
+ It verifies the caller and device, then asks for one page for the
+ service. If memory is short, the player detaches and yields before
+ retrying. Only error 207 is retried, up to 16 attempts in total.
+@@ -134,39 +134,39 @@
+    `vgmBufferEndPtr`, `VGM_GET_RAM_BLOCK` maps the next block without
+    losing A. The last block ends at its actual byte count.
+ 3. With the value in B, `CCT_WRITE_PSG` passes the pair to
+-   [CCT_QUEUE](cct_os9.asm#L1771). Each [five-byte record](cct.d) holds
++   [CCT_QUEUE](cct_os9.asm#L1790). Each [five-byte record](cct.d) holds
+    a deadline, an operation, a register and a value. The PSG, GMC and
+    both OPL banks share this path.
+-4. [VGM_YM2149_WAIT_SAMPLES](cct_os9.asm#L1554) calls
+-   [CCT_WAIT_SAMPLES](cct_os9.asm#L1659). At 60 Hz, 400 plus 335 samples
++4. [VGM_YM2149_WAIT_SAMPLES](cct_os9.asm#L1567) calls
++   [CCT_WAIT_SAMPLES](cct_os9.asm#L1672). At 60 Hz, 400 plus 335 samples
+    make one nominal tick. The NTSC CoCo clock actually takes about 736
+    samples per tick. After 400 samples a write rounds up to tick 1.
+    After another 335 the total is 735 and the next write also goes to
+    tick 1, in order. One more sample completes the tick. Only the
+    deadline rounds up. Rounding the waits would take two ticks.
+-5. [Borrow](cctsound.asm#L302) lends the player one 8 KiB block at a
+-   time. The player unmaps it before [Publish](cctsound.asm#L330)
++5. [Borrow](cctsound.asm#L309) lends the player one 8 KiB block at a
++   time. The player unmaps it before [Publish](cctsound.asm#L336)
+    hands it to the clock. Playback starts at the end marker or after
+    24 full blocks. The price of disk tolerance is more startup time
+    and up to 192 KiB of ordinary RAM in addition to the song.
+-6. [IRQ](cctsound.asm#L391) checks the head deadline. If it is five
++6. [IRQ](cctsound.asm#L397) checks the head deadline. If it is five
+    ticks away, Clock counts down five ticks on our private packet.
+-   [Copy](cctsound.asm#L571) fetches eight records at a time, restoring
+-   system slot 5 before using the stack. [WriteChip](cctsound.asm#L632)
++   [Copy](cctsound.asm#L577) fetches eight records at a time, restoring
++   system slot 5 before using the stack. [WriteChip](cctsound.asm#L638)
+    returns the live MPI selection after each write so a floppy can use
+    its slot. A full pass leaves the rest for the next tick.
+
+ ## Why a group of OPL writes can share a deadline
+
+-Follow [VGM_CMD_CHIP_2](cct_os9.asm#L1298) through the first write of
++Follow [VGM_CMD_CHIP_2](cct_os9.asm#L1311) through the first write of
+ `5F 40 10  5F 41 11  62`. The first three bytes queue register
+-`$40` with value `$10` on bank 1. [CCT_OPL_MORE](cct_os9.asm#L1734)
++`$40` with value `$10` on bank 1. [CCT_OPL_MORE](cct_os9.asm#L1753)
+ sees another `$5F`. With no wait between them, it appends register
+ `$41` and value `$11` with the same bank and deadline. Both writes
+ still reach the chip in order. Y now points at `$62`, so the original
+ loop accounts for the 735 samples exactly once.
+
+-[VGM_CMD_WAIT_735](cct_os9.asm#L1343) also groups up to 16 consecutive
++[VGM_CMD_WAIT_735](cct_os9.asm#L1356) also groups up to 16 consecutive
+ NTSC waits in the same block. Ten waits still contribute 7,350 samples
+ to the same fractional clock. A different command ends the group.
+
+@@ -177,13 +177,13 @@
+
+ ## What if a key-on and its key-off are both late?
+
+-Follow [CheckTime](cctsound.asm#L426) with a key-on due at tick 10
++Follow [CheckTime](cctsound.asm#L432) with a key-on due at tick 10
+ and a key-off due at tick 14. A large setup takes four passes. When
+ the clock reaches tick 14, sending both writes together would barely
+ give the note time to start. The first due record sets a cutoff of 13.
+ The key-on goes out now. The key-off stays at the front of the queue.
+
+-[Space](cctsound.asm#L515) compares that held deadline with the first
++[Space](cctsound.asm#L521) compares that held deadline with the first
+ deadline served this pass. A one-tick retry would give this note just
+ 17 ms. Here the gap was four ticks, so Clock calls us three ticks later,
+ at tick 17. The note gets about 50 of its intended 67 ms. If we first
+@@ -202,7 +202,7 @@
+ hold both channels until 19. Instead they go out at 18. The first
+ note keeps its three ticks. The next two still lose a tick of accuracy.
+
+-[Start](cctsound.asm#L358) clears Extended at each track. Space saves
++[Start](cctsound.asm#L364) clears Extended at each track. Space saves
+ a retry of two or three there. IRQ shifts that byte right once per
+ pass, so either value becomes one and then zero. Only a held, already
+ due write uses this flag. Ordinary waits still use the full countdown.
+@@ -222,32 +222,54 @@
+
+ Start in a foreground CoWin Shell. [CCT_Interactive](cctpanel.inc#L8)
+ checks the launch hint and console paths. The player reads keys only
+-in the interactive mode. [CCT_Panel](cctpanel.inc#L107) checks the
++in the interactive mode. [CCT_Panel](cctpanel.inc#L112) checks the
+ driver clock after a queue handoff or sleep. During a long refill,
+-[CCT_MID_BLOCK](cct_os9.asm#L1874) also checks for a key or an open
++[CCT_MID_BLOCK](cct_os9.asm#L1895) also checks for a key or an open
+ directory. The partial block stays private until publication. The decoder can be far
+ ahead of the music, so the bar follows the clock. The high byte of
+ status X is now the number of ready blocks. The low byte is the state.
+ Use both modules from this build.
+
+-In the main view, Left plays the previous song and Right the next.
++In the main view, tap Left for the previous song or Right for the next.
+ At an endpoint or with a standalone file, the unavailable direction
+-does nothing. [CCT_Previous](cctbrowse.inc#L416) walks back one packed
+-M3U entry. For a Browse selection, [CCT_FindPrevious](cctbrowse.inc#L574)
++does nothing. [CCT_Previous](cctbrowse.inc#L450) walks back one packed
++M3U entry. For a Browse selection, [CCT_FindPrevious](cctbrowse.inc#L608)
+ checks earlier directory entries before the clock starts and restores
+-the forward scan position. [CCT_NextSong](cctbrowse.inc#L454) uses the
++the forward scan position. [CCT_NextSong](cctbrowse.inc#L488) uses the
+ same successor as natural completion. Neither key opens files during
+ the key check. Both use the normal stop, unmap and reload path.
+
++Hold either arrow to preview a new position in five-second steps.
++[CCT_Held](cctseek.inc#L20) checks SS.KySns once per panel pass. It uses
++the clock byte returned in A by [ReadStatus](cctsound.asm#L83) because
++a music deadline can jump over a rest. At 60 Hz a step takes at least
++18 clock ticks. Release commits the target through normal cancellation.
++[CCT_SeekBegin](cctseek.inc#L102) retains the loaded blocks, resets the
++decoder and borrows the closed browser's names for the register image.
++[CCT_SeekWait](cctseek.inc#L171) subtracts whole seconds and saves the
++remaining wait. [CCT_RestoreImage](cctseek.inc#L207) queues the image
++before normal decoding continues. Expect a pause for decoding and
++refill, and possibly a fresh attack on a sustained note.
++
++[CCT_LOADER_CHECK_FOR_MMMPI](cct_os9.asm#L1092) checks both OPL CCT types
++against the existing detection result. CoCoPSG remains independent.
++[CCT_Duration](cctseek.inc#L283) counts the full score's ticks once the
++decoder reaches the end of a CCT or a VGM without a sample total. The bar can appear partway through
++playback if the score spans more than the initial queue.
++
+ Press B. In [CCT_Scan](cctbrowse.inc#L234) follow one directory entry
+-from RBF to the list. Up and Down move the cursor. Right or Enter
+-opens a folder, Left goes up. B returns without changing songs.
+-[CCT_MoveMark](cctbrowse.inc#L843) changes only the two marker cells.
++from RBF to the list. Up and Down move one entry. Enter
++opens a folder or plays a song. Select .. to go up. Left and Right jump
++to the top and bottom visible names, then five entries at a time.
++[CCT_PageRight](cctbrowse.inc#L1025) fetches at most five additional
++directory records per press. The first scan reads at most seven
++records, then keeps a spare name as you move. The limit is 96 entries. B returns without changing songs.
++[CCT_MoveMark](cctbrowse.inc#L877) changes only the two marker cells.
+ A six-row view has room for five names. At the edge it scrolls the file names without touching the player.
+-Enter on a song asks [CCT_Select](cctbrowse.inc#L466) to check its
+-header before requesting a stop. [CCT_Switch](cctbrowse.inc#L638)
++Enter on a song asks [CCT_Select](cctbrowse.inc#L500) to check its
++header before requesting a stop. [CCT_Switch](cctbrowse.inc#L672)
+ reuses the loader after cleanup.
+-[CCT_FolderNext](cctbrowse.inc#L496) finds nearby songs in that folder
++[CCT_FolderNext](cctbrowse.inc#L530) finds nearby songs in that folder
+ before the clock starts. It uses its own directory path and borrows
+ the retired M3U buffer for both paths. Moving the cursor or visiting
+ another folder cannot change that choice. Next appears only when there
+@@ -256,28 +278,28 @@
+ [CCT_PanelStart](cctpanel.inc#L33) resets the song counters but keeps
+ the browser's directory, first visible entry and selection. After a
+ natural end the playlist can still advance. At the end of the list
+-[CCT_IdleBrowse](cctbrowse.inc#L951) sleeps between keyboard checks.
++[CCT_IdleBrowse](cctbrowse.inc#L985) sleeps between keyboard checks.
+ The song blocks are gone and the chip is quiet. The session retains
+ its service and reusable queue until Q. Enter plays a selection,
+ B toggles the view and Q while stopped returns directly to Shell.
+
+ ## Who stops the music?
+
+-[CCT_Draw](cctpanel.inc#L286) hides the cursor with the first frame.
+-At natural completion [CCT_CheckView](cct_os9.asm#L2222) looks for
++[CCT_Draw](cctpanel.inc#L315) hides the cursor with the first frame.
++At natural completion [CCT_CheckView](cct_os9.asm#L2251) looks for
+ a successor. The previous frame can stay in CoWin while the loader
+ releases the old blocks and fills the queue. The first Running update
+-writes the whole replacement in one call. [CCT_Line](cctpanel.inc#L461)
++writes the whole replacement in one call. [CCT_Line](cctpanel.inc#L490)
+ uses carriage return and trailing spaces to cover the previous text.
+-If loading fails, [CCT_LoadFailed](cct_os9.asm#L2101) restores the console
++If loading fails, [CCT_LoadFailed](cct_os9.asm#L2130) restores the console
+ before the error message. This display change adds no audio buffering.
+
+-When only time changes, [CCT_Refresh](cctpanel.inc#L407) writes the
+-progress row in place. [CCT_Bar](cctpanel.inc#L564) fills the last
++When only time changes, [CCT_Refresh](cctpanel.inc#L436) writes the
++progress row in place. [CCT_Bar](cctpanel.inc#L593) fills the last
+ cell at 00:23 for a 00:24 track. The clock keeps running. If a late
+-update missed that second, [CCT_CompleteBar](cctpanel.inc#L548)
++update missed that second, [CCT_CompleteBar](cctpanel.inc#L577)
+ finishes the bar on clean completion without delaying playback. Browse confines these writes to the left pane.
+-[CCT_PanelEnd](cctpanel.inc#L258) restores the normal Shell cursor.
++[CCT_PanelEnd](cctpanel.inc#L287) restores the normal Shell cursor.
+ The three-tick yield before loading gives Shell time to wait. Only
+ Install can decide whether the parent is actually waiting.
+
+@@ -305,11 +327,11 @@
+ the first song continues. Wait for silence and try a fresh launch.
+
+
+-[CCT_FINISH](cct_os9.asm#L1923) waits for the last rest and the driver's
++[CCT_FINISH](cct_os9.asm#L1946) waits for the last rest and the driver's
+ mute before advancing the playlist. BREAK or an external `S$Intrpt`
+ cancels the remaining music. The driver silences the chip and restores
+ the audio bit and any saved PSG control. The player releases the song
+-blocks. [Release](cctinstall.inc#L291) calls [Shutdown](cctsound.asm#L90)
++blocks. [Release](cctinstall.inc#L291) calls [Shutdown](cctsound.asm#L99)
+ to free the queue and remove the timer and poll entry before returning
+ the pages. A concurrent launch can fail with 237 before it reaches
+ the ownership check. The first player keeps the chip. An empty running
