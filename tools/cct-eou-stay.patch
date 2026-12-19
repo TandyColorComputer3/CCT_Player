@@ -1,0 +1,649 @@
+diff --git a/cct_os9.asm b/cct_os9.asm
+--- a/cct_os9.asm
++++ b/cct_os9.asm
+@@ -149,6 +149,10 @@
+ uiTick            rmb 1         ; elapsed time changed without a layout change
+ uiWorker          rmb 1         ; internal copy owns playback
+ uiChild           rmb 1         ; only the waiting launcher has a child
++uiReturn          rmb 1         ; view before Q
++uiTop             rmb 1         ; first visible directory index
++uiMove            rmb 1         ; previous selection plus one, zero if none
++uiIdle            rmb 1         ; no active song, still choosing music
+ uiEnd             equ .
+       ifgt uiEnd-256
+       error UI exceeds direct page
+@@ -2190,7 +2194,24 @@
+ VGM_OPL_END
+ PLAY_DONE_RESET_STATES
+       lbsr  CCT_FINISH
++; The panel owns the directory independently of the song. A good
++; switch or natural end in Browse keeps the rows and path. A real
++; stop still restores the cursor before any exit message.
++      lda   <uiMode
++      cmpa  #2
++      bne   CCT_CheckView
++      lda   <uiReturn         ; song ended while Q was unanswered
++      sta   <uiMode
++CCT_CheckView
++      cmpa  #1
++      bne   CCT_EndView
++      tst   <uiChange
++      bne   CCT_KeepView
++      tst   <abortFlag
++      beq   CCT_KeepView
++CCT_EndView
+       lbsr  CCT_PanelEnd
++CCT_KeepView
+       tst   <mapError
+       lbne  UNKNOWN_ERROR_EXIT
+       tst   <mappedBlock
+@@ -2255,6 +2276,9 @@
+       lbra  VGM_OPEN_FILE
+
+ EXIT_PRINT_COMPLETE_MSG
++      lda   <uiMode
++      cmpa  #1
++      lbeq  CCT_IdleBrowse
+       leax  strPlayComplete,PCR
+       lbsr  PRINT_STR_OS9
+ EXIT_CLOSE_ALL_PATHS
+@@ -2270,6 +2294,10 @@
+       lbrn  EXIT_CLOSE_ALL_PATHS          ; delay 5 cycles 
+ EXIT_CLOSE_ALL_PATHS_SKIP_SONG
+ EXIT_TO_OS9
++; A later loader error or signal can abandon a retained view.
++; PanelEnd is harmless when the rows and directory are already gone.
++      ldu   <uRegImage
++      lbsr  CCT_PanelEnd
+       tst   <soundOwned
+       beq   CCT_CLOSED
+       ldb   #CCT_FreeSound
+diff --git a/cctpanel.inc b/cctpanel.inc
+--- a/cctpanel.inc
++++ b/cctpanel.inc
+@@ -38,8 +38,13 @@
+       std <uiSecond
+       std <uiNext
+       std <uiArtist
++; An open browser belongs to this session. Retain its anchor, path,
++; cached directory and selection while resetting the song counters.
++      sta <uiIdle
++      tst <uiRows
++      bne PanelSameView
+       sta <uiMode
+-      sta <uiRows
++PanelSameView
+       sta <uiAuto
+       sta <uiProblem
+       lda vgmSongLengthMins,U
+@@ -142,6 +147,7 @@
+ PanelPaint
+       lda <uiDirty
+       ora <uiTick
++      ora <uiMove
+       lbne CCT_Draw
+ PanelReturn
+       rts
+@@ -176,10 +182,20 @@
+       os9 I$SetStt
+       puls CC
+       bcs PanelReturn
++; BREAK can arrive as an OS-9 abort before I$Read sees a byte.
++; B is an ordinary key. In the prompt it restores the previous
++; view, including an unfinished scan. Only S and F commit a quit.
+       lda <uiKey
+       lbsr CONVERT_UPPERCASE
++      ldb <uiMode
++      cmpb #1
++      bne PanelKey
++      cmpa #12
++      lbeq BrowseUp
++      cmpa #10
++      lbeq BrowseDown
++PanelKey
+       inc <uiDirty
+-      ldb <uiMode
+       cmpb #2
+       beq PanelAnswer
+       cmpa #'Q
+@@ -197,15 +213,23 @@
+       clr <uiMode
+       rts
+ PanelAsk
+-      lbsr CCT_CloseDir
++      tst <uiIdle
++      bne PanelStop
++      stb <uiReturn           ; freeze any directory scan until B
+       lda #2
+       sta <uiMode
+       rts
+ PanelAnswer
++      cmpa #'B
++      bne PanelAction
++      lda <uiReturn
++      sta <uiMode
++      rts
++PanelAction
+       cmpa #'S
+       beq PanelStop
+       cmpa #'F
+-      bne PanelBack
++      bne PanelIgnore
+ ; Finish this track only. Keep the owner alive for refills and
+ ; teardown. No more console reads or M3U advances. End endless loops
+ ; at the next source loop boundary, preserving already queued data.
+@@ -217,10 +241,11 @@
+ PanelStop
+       lda #$FF
+       sta <abortFlag
++PanelIgnore
+       rts
+
+ ; Erase only the rows we painted. Release the browser path on
+-; natural completion, stop, signal and track selection. U preserved.
++; natural completion, stop, signal and final exit. U preserved.
+ CCT_PanelEnd
+       lbsr CCT_CloseDir
+       tst <uiRows
+@@ -250,7 +275,6 @@
+ * window handles belong to cctplay. U preserved, D/X/Y/CC scratch.
+ *******************************************************************************
+ CCT_Draw
+-      clr <uiTick
+       lbsr CCT_Window
+       lbcs DrawExit
+       cmpx #79
+@@ -281,7 +305,17 @@
+       bra DrawTop
+ DrawExisting
+       tst <uiDirty
+-      lbeq CCT_Refresh
++      bne DrawFull
++      tst <uiMove
++      beq DrawClock
++      lbsr CCT_MoveMark
++      bcc DrawWrite
++      ldb <uiRows             ; tiny view, overwrite in place
++      bra DrawFull
++DrawClock
++      clr <uiTick
++      lbra CCT_Refresh
++DrawFull
+       decb
+       beq DrawTop
+ DrawUp
+@@ -290,6 +324,8 @@
+       decb
+       bne DrawUp
+ DrawTop
++      clr <uiMove
++      clr <uiTick
+       clr <uiDirty
+       clr <uiLine
+       lbsr CCT_Line
+@@ -304,13 +340,22 @@
+ DrawQuit
+       leax AskLong,PCR
+       lda <uiWidth
+-      cmpa #29
++      cmpa #24
+       bhs DrawPrompt
+       leax AskShort,PCR
++      cmpa #19
++      bhs DrawPrompt
++      leax AskTiny,PCR
+ DrawPrompt
+       lbsr CCT_Text
+       bra DrawSend
+ DrawPlayer
++      tst <uiIdle
++      beq DrawSong
++      leax IdleKeys,PCR
++      lbsr CCT_Text
++      bra DrawSend
++DrawSong
+       lbsr CCT_Now
+ DrawSend
+       lda <uiLine
+@@ -408,8 +453,16 @@
+       lda #10
+       sta ,Y+
+ LineFirst
+-      ldd #$0D03
+-      std ,Y++
++; Browse fills every usable cell, including trailing spaces on
++; shorter names. A CR alone replaces each line without blanking it.
++      lda #13
++      sta ,Y+
++      lda <uiMode
++      cmpa #1
++      beq LineReady
++      lda #3
++      sta ,Y+
++LineReady
+       inc <uiLine
+       lda <uiWidth
+       sta <uiCols
+@@ -652,8 +705,10 @@
+       ldd <uiSecond
+       lbra CCT_Time
+
+-AskLong     fcn "S Stop  F Finish  Esc Back"
+-AskShort    fcn "S Stop F Finish"
++AskLong     fcn "S Stop  F Finish  B Back"
++AskShort    fcn "B Back S Stop F Fin"
++AskTiny     fcn "B/S/F"
++IdleKeys    fcn "B Browse  Q Quit"
+ Opl3Name    fcn "OPL3"
+ Opl2Name    fcn "OPL2"
+ PsgName     fcn "PSG"
+diff --git a/cctbrowse.inc b/cctbrowse.inc
+--- a/cctbrowse.inc
++++ b/cctbrowse.inc
+@@ -61,18 +61,12 @@
+
+ ; Up/down move within the cached rows. Enter on a directory and
+ ; right arrow open it. Left goes up. Moving the cursor never queues
+-; a song. Esc and B close only the browser. Q is handled by Panel.
++; a song. B closes the browser. Q is handled by Panel.
+ CCT_BrowseKey
+-      cmpa #27
+-      lbeq PanelBack
+       cmpa #8
+       lbeq CCT_Parent
+       tst <uiCount
+       beq BrowseDone
+-      cmpa #12
+-      beq BrowseUp
+-      cmpa #10
+-      beq BrowseDown
+       cmpa #9
+       beq BrowseRight
+       cmpa #13
+@@ -101,13 +95,18 @@
+ BrowseUp
+       tst <uiChoice
+       beq BrowseDone
+-      dec <uiChoice
+-      rts
++      lda <uiChoice
++      deca
++      bra BrowseMove
+ BrowseDown
+       lda <uiChoice
+       inca
+       cmpa <uiCount
+       bhs BrowseDone
++BrowseMove
++      ldb <uiChoice
++      incb
++      stb <uiMove
+       sta <uiChoice
+ BrowseDone
+       rts
+@@ -196,6 +195,7 @@
+ CCT_OpenDir
+       bsr CCT_CloseDir
+       clr <uiChoice
++      clr <uiTop
+       clr <uiCount
+       clr <uiProblem
+       clr <uiLimit
+@@ -407,6 +407,7 @@
+       tst <soundError
+       lbne EXIT_CLOSE_ALL_PATHS
+       clr <abortFlag
++      clr <uiIdle
+       clr <playlistFlag
+       clr <playlistCurTrack
+       inc <uiQuiet
+@@ -421,21 +422,18 @@
+       sta <uiScan
+       lda <uiWidth
+       cmpa #26
+-      lblo ListSingle
++      lblo ListTiny
+       lda <uiHeight
+       cmpa #3
+-      lblo ListSingle
++      lblo ListTiny
+       cmpa #6
+       bls ListSize
+       lda #6
+ ListSize
+       sta <uiDepth
+-      cmpa #3
+-      beq ListWidths
+-      tst <uiScan
+-      beq ListWidths
+-      dec <uiScan
+-ListWidths
++      lbsr CCT_ListTop
++      lda <uiTop
++      sta <uiScan
+       lda <uiWidth
+       suba #5
+       lsra
+@@ -453,9 +451,21 @@
+       cmpa <uiDepth
+       bne ListClock
+       leax ListBack,PCR
++      tst <uiIdle
++      beq ListFooter
++      leax IdleBack,PCR
++ListFooter
+       lbsr CCT_Text
+       bra ListPad
+ ListClock
++      tst <uiIdle
++      beq ListPlaying
++      cmpa #2
++      bne ListPad
++      leax ListStopped,PCR
++      lbsr CCT_Text
++      bra ListPad
++ListPlaying
+       cmpa #2
+       bne ListBar
+       ldd <uiSecond
+@@ -510,6 +520,7 @@
+       bsr ListEntry
+       inc <uiScan
+ ListMore
++      bsr ListFill
+       lbsr CCT_Line
+       lbra ListRow
+ ListHelp
+@@ -520,8 +531,15 @@
+       leax ListKeys,PCR
+ ListCheck
+       tst <uiLimit
+-      beq ListSingle
++      beq ListTiny
+       leax ListFull,PCR
++ListTiny
++      bsr ListSingle
++ListFill
++      tst <uiCols
++      beq ListDone
++      lbsr CCT_Space
++      bra ListFill
+ ListSingle
+       tst <uiProblem
+       bne ListFailed
+@@ -563,9 +581,153 @@
+ AutoTinyOn  fcn "Auto: On"
+ AutoTinyOff fcn "Auto: Off"
+ Divider     fcn " | "
++ListStopped fcn "Stopped"
++IdleBack    fcn "B Back Q Quit"
+ ListBack    fcn "B Back"
+ ListShort   fcn "Enter Select"
+ ListKeys    fcn "Enter Open/Play  Left Up"
+ ListError   fcn "Cannot open"
+ ListFull    fcn "First 96"
+ ListEmpty   fcn "(empty)"
++
++CCT_ListTop
++; The heading and footer leave one to four visible entries. Move
++; the first index only when the selection crosses a visible edge.
++      lda <uiDepth
++      suba #2
++      ldb <uiChoice
++      cmpb <uiTop
++      blo ListSetTop
++      adda <uiTop
++      cmpa <uiChoice
++      bhi ListAligned
++      subb <uiDepth
++      addb #3
++ListSetTop
++      stb <uiTop
++ListAligned
++      rts
++
++*******************************************************************************
++* Moving the selection without redrawing the song
++*
++* User state, U = data, Y = start of frame. Called after a single
++* Up or Down with no other layout change. D/X/flags scratch. Carry
++* requests a normal one-line view. Otherwise Y advances past just
++* two marker writes, or the entry rows when the list scrolls.
++* CoWin uses $09 up, $06 right, $08 left and $0A down. No I/O here.
++*******************************************************************************
++CCT_MoveMark
++      lda <uiRows
++      cmpa #3
++      blo MarkTiny
++      lda <uiTop
++      pshs A
++      bsr CCT_ListTop
++      lda <uiTop
++      cmpa ,S+
++      bne MarkScroll
++
++; Count up from the footer. With four entries starting at index 2,
++; index 2 is four rows up, index 5 just one. uiMove is old index + 1.
++      adda <uiRows
++      suba #2
++      tfr A,B
++      suba <uiChoice
++      pshs A
++      subb <uiMove
++      incb
++      bsr MarkUp
++      bsr MarkColumn
++      ldd #$2008              ; blank the old marker, then step left
++      std ,Y++
++      lda #9
++      ldb <uiChoice
++      cmpb <uiMove
++      bne MarkWrite
++      inca                    ; Down selected the next index
++MarkWrite
++      sta ,Y+
++      lda #'>
++      sta ,Y+
++      puls B
++      lda #10
++MarkDown
++      sta ,Y+
++      decb
++      bne MarkDown
++      clr <uiMove             ; carry clear
++      rts
++MarkTiny
++      orcc #1
++      rts
++
++; At an edge only the right-hand names move. Pad each to its full
++; width to cover a longer old name. Finish on the footer as usual.
++MarkScroll
++      sta <uiScan
++      ldb <uiRows
++      subb #2
++      pshs B
++      bsr MarkUp
++MarkRow
++      bsr MarkColumn
++      lda <uiWidth
++      suba <uiLeft
++      suba #3
++      sta <uiCols
++      lbsr ListEntry
++      lbsr ListFill
++      inc <uiScan
++      lda #10
++      sta ,Y+
++      dec ,S
++      bne MarkRow
++      leas 1,S
++      clr <uiMove
++      rts
++MarkUp
++      lda #9
++MarkStep
++      sta ,Y+
++      decb
++      bne MarkStep
++      rts
++MarkColumn
++      lda #13
++      sta ,Y+
++      ldb <uiLeft
++      addb #3
++      lda #6
++MarkRight
++      sta ,Y+
++      decb
++      bne MarkRight
++      rts
++
++*******************************************************************************
++* Browse after the last song
++*
++* User state. The clock is stopped, the chip restored and the song's
++* mapped blocks released. Keep the session and reusable queue as
++* between playlist entries. No clock polling. Sleep between input
++* checks, advancing an unfinished directory one record at a time.
++* U remains player data. D/X/Y/flags scratch. Does not return.
++*******************************************************************************
++CCT_IdleBrowse
++      inc <uiIdle
++      inc <uiDirty
++      clr <uiAuto
++      clr <playlistFlag
++IdleRead
++      lbsr PanelInput
++      tst <uiChange
++      lbne CCT_Switch
++      tst <abortFlag
++      bne IdleExit
++      ldx #3
++      os9 F$Sleep
++      bcc IdleRead
++IdleExit
++      lbsr CCT_PanelEnd
++      lbra EXIT_CLOSE_ALL_PATHS
+diff --git a/MULTITASKING.md b/MULTITASKING.md
+--- a/MULTITASKING.md
++++ b/MULTITASKING.md
+@@ -35,7 +35,7 @@
+ ```
+
+ The example below makes that song. Use your usual execution directory
+-for normal use. [CCT_OPEN_SOUND](cct_os9.asm#L1984) loads `cctsound`
++for normal use. [CCT_OPEN_SOUND](cct_os9.asm#L1988) loads `cctsound`
+ on demand. It contains a driver and the [cctq descriptor](cctq.asm).
+ Bundling the driver with the larger program required a second system
+ mapping and returned error 237 on stock EOU. The separate file keeps
+@@ -56,12 +56,12 @@
+   loads. If a widget opened during playback holds even one page there,
+   the next launch can fail despite plenty of free physical RAM.
+
+-Follow [CCT_OPEN_SOUND](cct_os9.asm#L1984) into [Attach](cctinstall.inc#L29).
++Follow [CCT_OPEN_SOUND](cct_os9.asm#L1988) into [Attach](cctinstall.inc#L29).
+ I$Attach skips the SCF input buffer. IOMan owns one page for the
+ device. Attach points the temporary service at the linked driver.
+ On a busy desktop the disk reader can need both other pages.
+
+-[CCT_CLAIM](cct_os9.asm#L2028) calls [Install](cctinstall.inc#L81).
++[CCT_CLAIM](cct_os9.asm#L2032) calls [Install](cctinstall.inc#L81).
+ It verifies the caller and device, then asks for one page for the
+ service. If memory is short, the player detaches and yields before
+ retrying. Only error 207 is retried, up to 16 attempts in total.
+@@ -134,11 +134,11 @@
+    `vgmBufferEndPtr`, `VGM_GET_RAM_BLOCK` maps the next block without
+    losing A. The last block ends at its actual byte count.
+ 3. With the value in B, `CCT_WRITE_PSG` passes the pair to
+-   [CCT_QUEUE](cct_os9.asm#L1768). Each [five-byte record](cct.d) holds
++   [CCT_QUEUE](cct_os9.asm#L1772). Each [five-byte record](cct.d) holds
+    a deadline, an operation, a register and a value. The PSG, GMC and
+    both OPL banks share this path.
+-4. [VGM_YM2149_WAIT_SAMPLES](cct_os9.asm#L1551) calls
+-   [CCT_WAIT_SAMPLES](cct_os9.asm#L1656). At 60 Hz, 400 plus 335 samples
++4. [VGM_YM2149_WAIT_SAMPLES](cct_os9.asm#L1555) calls
++   [CCT_WAIT_SAMPLES](cct_os9.asm#L1660). At 60 Hz, 400 plus 335 samples
+    make one nominal tick. The NTSC CoCo clock actually takes about 736
+    samples per tick. After 400 samples a write rounds up to tick 1.
+    After another 335 the total is 735 and the next write also goes to
+@@ -158,15 +158,15 @@
+
+ ## Why a group of OPL writes can share a deadline
+
+-Follow [VGM_CMD_CHIP_2](cct_os9.asm#L1295) through the first write of
++Follow [VGM_CMD_CHIP_2](cct_os9.asm#L1299) through the first write of
+ `5F 40 10  5F 41 11  62`. The first three bytes queue register
+-`$40` with value `$10` on bank 1. [CCT_OPL_MORE](cct_os9.asm#L1731)
++`$40` with value `$10` on bank 1. [CCT_OPL_MORE](cct_os9.asm#L1735)
+ sees another `$5F`. With no wait between them, it appends register
+ `$41` and value `$11` with the same bank and deadline. Both writes
+ still reach the chip in order. Y now points at `$62`, so the original
+ loop accounts for the 735 samples exactly once.
+
+-[VGM_CMD_WAIT_735](cct_os9.asm#L1340) also groups up to 16 consecutive
++[VGM_CMD_WAIT_735](cct_os9.asm#L1344) also groups up to 16 consecutive
+ NTSC waits in the same block. Ten waits still contribute 7,350 samples
+ to the same fractional clock. A different command ends the group.
+
+@@ -222,9 +222,9 @@
+
+ Start in a foreground CoWin Shell. [CCT_Interactive](cctpanel.inc#L8)
+ checks the launch hint and console paths. The player reads keys only
+-in the interactive mode. [CCT_Panel](cctpanel.inc#L102) checks the
++in the interactive mode. [CCT_Panel](cctpanel.inc#L107) checks the
+ driver clock after a queue handoff or sleep. During a long refill,
+-[CCT_MID_BLOCK](cct_os9.asm#L1871) also checks for a key or an open
++[CCT_MID_BLOCK](cct_os9.asm#L1875) also checks for a key or an open
+ directory. The partial block stays private until publication. The decoder can be far
+ ahead of the music, so the bar follows the clock. The high byte of
+ status X is now the number of ready blocks. The low byte is the state.
+@@ -233,17 +233,25 @@
+ Press B. In [CCT_Scan](cctbrowse.inc#L234) follow one directory entry
+ from RBF to the list. Up and Down move the cursor. Right or Enter
+ opens a folder, Left goes up. B returns without changing songs.
++[CCT_MoveMark](cctbrowse.inc#L620) changes only the two marker cells.
++At the edge it scrolls the file names without touching the player.
+ Enter on a song asks [CCT_Select](cctbrowse.inc#L356) to check its
+ header before requesting a stop. [CCT_Switch](cctbrowse.inc#L402)
+ reuses the loader after cleanup. The new selection plays once.
+-Auto Play and Next describe the remaining M3U entries.
++[CCT_PanelStart](cctpanel.inc#L33) resets the song counters but keeps
++the browser's directory, first visible entry and selection. After a
++natural end the playlist can still advance. At the end of the list
++[CCT_IdleBrowse](cctbrowse.inc#L717) sleeps between keyboard checks.
++The song blocks are gone and the chip is quiet. The session retains
++its service and reusable queue until Q. Enter plays a selection,
++B toggles the view and Q while stopped returns directly to Shell.
+
+ ## Who stops the music?
+
+-[CCT_Draw](cctpanel.inc#L252) hides the cursor with the first frame.
+-When only time changes, [CCT_Refresh](cctpanel.inc#L351) writes the
++[CCT_Draw](cctpanel.inc#L277) hides the cursor with the first frame.
++When only time changes, [CCT_Refresh](cctpanel.inc#L396) writes the
+ progress row in place. Browse confines these writes to the left pane.
+-[CCT_PanelEnd](cctpanel.inc#L224) restores the normal Shell cursor.
++[CCT_PanelEnd](cctpanel.inc#L249) restores the normal Shell cursor.
+ The three-tick yield before loading gives Shell time to wait. Only
+ Install can decide whether the parent is actually waiting.
+
+@@ -257,7 +265,8 @@
+     Shell → cctplay (waiting) → cctplay (display and music)
+     Q F   → Shell prompt        cctplay (music only) → cleanup → exit
+
+-Q opens the quit prompt. Esc returns to playback. S stops and waits
++During playback Q opens the quit prompt. B restores the previous
++view. Esc can be BREAK on a CoCo. S stops and waits
+ for cleanup. F restores the cursor and calls
+ [CCT_DetachShell](cctlifetime.inc#L78). It closes the worker's console
+ paths and signals the waiting launcher to exit. Only that launcher
+@@ -270,7 +279,7 @@
+ the first song continues. Wait for silence and try a fresh launch.
+
+
+-[CCT_FINISH](cct_os9.asm#L1920) waits for the last rest and the driver's
++[CCT_FINISH](cct_os9.asm#L1924) waits for the last rest and the driver's
+ mute before advancing the playlist. BREAK or an external `S$Intrpt`
+ cancels the remaining music. The driver silences the chip and restores
+ the audio bit and any saved PSG control. The player releases the song

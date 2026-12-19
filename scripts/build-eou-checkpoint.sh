@@ -10,7 +10,7 @@ export GIT_CEILING_DIRECTORIES
 stage=${1:-handoff}
 target=$stage
 case "$stage" in
-    panel-v1|panel-v2|finish) target=panel ;;
+    panel-v1|panel-v2|finish|stay) target=panel ;;
     base|207|246|bursts|gates|duration|cap|launch|handoff|panel) ;;
     *) echo "Unknown checkpoint: $stage" >&2; exit 2 ;;
 esac
@@ -36,9 +36,14 @@ fi
 # Each interactive milestone builds on the previous one. Only finish
 # changes service ownership. All later displays use that same driver.
 case "$stage" in
-    finish)
+    finish|stay)
         cp tools/cctlifetime.inc "$out/"
         git apply --no-index --directory="$out" tools/cct-eou-lifetime.patch
+        for patch in stay; do
+            [ "$stage" != finish ] || break
+            git apply --no-index --directory="$out" "tools/cct-eou-$patch.patch"
+            [ "$stage" != "$patch" ] || break
+        done
         ;;
 esac
 (cd "$out" && sh build.sh)

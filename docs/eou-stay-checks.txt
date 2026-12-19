@@ -1,0 +1,32 @@
+PASS stay  [285, 13, 246] ordered writes, 4 marker moves, 0 list scrolls, idle view and cleanup
+PASS scroll  [520, 13] ordered writes, 3 marker moves, 4 list scrolls, idle view and cleanup
+Solo Stop 76 ordered writes
+Pairs Complete 1080 ordered writes
+Pairs Complete 1080 ordered writes
+Dense Stop 10627 ordered writes
+Solo Complete 109 ordered writes
+PASS STAY26 direct disk, selection, idle, replay, Q B, Q S, Q F with DIR, nonzero OPL samples and teardown
+PASS life2  F handler to launcher exit 0.025 s, DIR ran with 22.495 s left, 326/520 writes and 0 publications after exit, replay and cleanup verified
+PASS load2  3 attachment attempts, 92.444 s to fill, 2084/3200 reads during playback, replay and snapshots checked
+PASS load2  F handler to launcher exit 1.747 s, DIR ran with 294.296 s left, 110937/131860 writes and 48 publications after exit, replay and cleanup verified
+PASS ui-browse  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w32-6  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w40-4  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w32-1  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS ui-finish  [520] ordered writes, expected keys, ownership and teardown
+PASS ui-panel  [194, 13] ordered writes, expected keys, ownership and teardown
+PASS invalid  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS collect  0 expected 237, 9 completions, 3200 reads, restored maps
+PASS cycles  1 attachment attempts, 94.646 s to fill, 2069/3200 reads during playback, replay and snapshots checked
+PASS dense  5 attachment attempts, 70.433 s to fill, 2315/3200 reads during playback, replay and snapshots checked
+cycles  131860 ordered writes, 0 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+dense  131860 ordered writes, 0 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+PASS double22  263720 ordered writes, 6156/6400 reads during playback, 141 refills, minimum 23 ready at publication
+  peak 51.561 ms at 90.000 s (write 33026), p95 33.382 ms, earliest -50.881 ms, max callback 2.868 ms, writes per burst → callbacks {61: 3, 86: 4, 25: 2}
+PASS cycles  1 attachment attempts, 94.646 s to fill, 2069/3200 reads during playback, replay and snapshots checked
+131860 ordered writes, minimum 19 blocks at refill
+peak 51.537 ms at 90.000 s (write 33026), p95 38.380 ms, earliest -25.473 ms, max callback 2.864 ms, writes per burst → callbacks {61: 3, 86: 4, 25: 2}
+input seconds: first five peak 1.249, all 15 median 0.280, peak 1.594
+  1.249 0.280 0.560 0.064 0.830 0.174 0.060 0.424 0.210 0.089 0.175 1.495 1.594 1.195 0.089
+frame seconds: first five peak 1.934, all 15 median 1.004, peak 2.864
+  1.648 0.321 1.934 1.004 0.993 0.894 0.112 1.364 1.154 0.133 0.462 1.536 2.864 2.030 0.134
