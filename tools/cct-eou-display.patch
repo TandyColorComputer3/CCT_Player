@@ -1,0 +1,350 @@
+diff --git a/cct_os9.asm b/cct_os9.asm
+--- a/cct_os9.asm
++++ b/cct_os9.asm
+@@ -146,6 +146,7 @@
+ uiBarRest         rmb 2
+ uiLimit           rmb 1
+ uiCheck           rmb 2        ; next input check, bytes from start of queue block
++uiTick            rmb 1         ; elapsed time changed without a layout change
+ uiEnd             equ .
+       ifgt uiEnd-256
+       error UI exceeds direct page
+@@ -1929,6 +1930,14 @@
+ ; the stack below the retry count. No chip has been touched yet.
+ CCT_OPEN_SOUND
+       pshs  X
++; The child can run before Shell starts waiting for it. Yield once
++; before loading the driver so Install can see a foreground parent.
++; Three ticks helped on EOU but do not prove ownership. Install still
++; checks the wait queue. User state, U preserved, X saved, no audio
++; resources held. A sleep error returns carry set and B unchanged.
++      ldx   #3
++      os9   F$Sleep
++      bcs   CCT_OPEN_EXIT
+       leax  soundFile,PCR
+       clra
+       os9   F$Load
+diff --git a/cctpanel.inc b/cctpanel.inc
+--- a/cctpanel.inc
++++ b/cctpanel.inc
+@@ -127,7 +127,7 @@
+       ldx <uiSecond
+       leax 1,X
+       stx <uiSecond
+-      inc <uiDirty
++      inc <uiTick
+       bra PanelSeconds
+ PanelRemainder
+       std <uiFraction
+@@ -140,7 +140,8 @@
+       bne PanelPaint
+       lbsr CCT_Scan
+ PanelPaint
+-      tst <uiDirty
++      lda <uiDirty
++      ora <uiTick
+       lbne CCT_Draw
+ PanelReturn
+       rts
+@@ -227,10 +228,20 @@
+       beq PanelEnded
+       lda #3
+       sta <uiMode
++      inc <uiDirty
+       bsr CCT_Draw
+       clr <uiRows
++; CoWin has no saved cursor state here. Return Shell to its usual
++; visible cursor even if the window size query failed during cleanup.
++; Best effort like the frame write. Background jobs never own rows.
++      leax CursorOn,PCR
++      ldy #2
++      lda #STDOUT
++CursorRestore
++      os9 I$Write
+ PanelEnded
+       rts
++CursorOn fdb $0521
+
+ *******************************************************************************
+ * Paint relative to the previous frame, never clear the whole window.
+@@ -240,7 +251,7 @@
+ * window handles belong to cctplay. U preserved, D/X/Y/CC scratch.
+ *******************************************************************************
+ CCT_Draw
+-      clr <uiDirty
++      clr <uiTick
+       lbsr CCT_Window
+       lbcs DrawExit
+       cmpx #79
+@@ -248,16 +259,30 @@
+       ldx #79
+ DrawWidth
+       tfr X,D
++      cmpb <uiWidth
++      beq DrawHeight
++      inc <uiDirty
+       stb <uiWidth
++DrawHeight
+       tfr Y,D
++      cmpb <uiHeight
++      beq DrawFit
++      inc <uiDirty
+       stb <uiHeight
++DrawFit
+       cmpb <uiRows
+       bhs DrawReady
+       clr <uiRows
+ DrawReady
+       leay uiFrame,U
+       ldb <uiRows
+-      beq DrawTop
++      bne DrawExisting
++      ldd #$0520              ; hide CoWin cursor with the first frame
++      std ,Y++
++      bra DrawTop
++DrawExisting
++      tst <uiDirty
++      lbeq CCT_Refresh
+       decb
+       beq DrawTop
+ DrawUp
+@@ -266,6 +291,7 @@
+       decb
+       bne DrawUp
+ DrawTop
++      clr <uiDirty
+       clr <uiLine
+       lbsr CCT_Line
+       lda <uiMode
+@@ -317,6 +343,63 @@
+       os9 I$Write
+ DrawExit
+       rts
++
++; A clock tick leaves the layout intact. Overwrite fixed fields in
++; place without erasing text or the directory. Enter in user state
++; with B = rows, Y = empty frame and U = player data. D/X/Y/CC
++; scratch. Return to the bottom row for the next relative redraw.
++; Like a full frame, one best-effort I$Write can block in CoWin.
++CCT_Refresh
++      lda <uiMode
++      cmpa #2
++      bhs DrawExit            ; quit question has no clock
++      lda <uiWidth
++      sta <uiCols
++      cmpb #1
++      bne RefreshRows
++      tst <uiMode
++      bne DrawExit            ; tiny Browse shows only the selection
++      lda #13
++      sta ,Y+
++      lbsr NowSmall
++      bra DrawWrite
++RefreshRows
++      subb #2                 ; row two contains the clock in both views
++      pshs B
++RefreshUp
++      lda #9
++      sta ,Y+
++      decb
++      bne RefreshUp
++      lda #13
++      sta ,Y+
++      tst <uiMode
++      bne RefreshList
++      lbsr CCT_Progress
++      bra RefreshReturn
++RefreshList
++      ldd <uiSecond
++      lbsr CCT_Time
++      lda <uiRows
++      cmpa #4                 ; in three rows the footer occupies row three
++      blo RefreshReturn
++      ldd <uiTotal
++      beq RefreshReturn
++      ldd #$0A0D
++      std ,Y++
++      dec ,S
++      lda <uiLeft
++      sta <uiCols
++      sta <uiBar
++      lbsr CCT_Bar
++RefreshReturn
++      puls B
++      lda #10
++RefreshDown
++      sta ,Y+
++      decb
++      bne RefreshDown
++      lbra DrawWrite
+
+ ; Y advances through the frame. X points to a terminated string.
+ ; Only printable ASCII reaches CoWin. uiCols limits every field.
+@@ -484,25 +567,7 @@
+ NowKeys
+       lbsr CCT_Text
+       lbsr CCT_Line
+-      lda <uiWidth
+-      suba #12
+-      sta <uiBar
+-      lbsr CCT_Bar
+-      ldd <uiTotal
+-      bne NowElapsed
+-      leax Elapsed,PCR
+-      lbsr CCT_Text
+-NowElapsed
+-      lbsr CCT_Space
+-      ldd <uiSecond
+-      lbsr CCT_Time
+-      ldd <uiTotal
+-      beq NowInfo
+-      lda #'/
+-      lbsr CCT_Char
+-      ldd <uiTotal
+-      lbsr CCT_Time
+-NowInfo
++      lbsr CCT_Progress
+       lbsr CCT_Line
+       lda <uiWidth
+       suba #15
+@@ -534,6 +599,29 @@
+ NowName
+       lbra CCT_Text
+ NowDone
++      rts
++; Append the fixed-width player progress row to Y, bounded by uiCols.
++; User state, U preserved, D/X/CC scratch. Unknown lengths omit the bar.
++CCT_Progress
++      lda <uiWidth
++      suba #12
++      sta <uiBar
++      lbsr CCT_Bar
++      ldd <uiTotal
++      bne NowElapsed
++      leax Elapsed,PCR
++      lbsr CCT_Text
++NowElapsed
++      lbsr CCT_Space
++      ldd <uiSecond
++      lbsr CCT_Time
++      ldd <uiTotal
++      beq ProgressDone
++      lda #'/
++      lbsr CCT_Char
++      ldd <uiTotal
++      lbsr CCT_Time
++ProgressDone
+       rts
+ CCT_Auto
+       leax AutoOff,PCR
+diff --git a/MULTITASKING.md b/MULTITASKING.md
+--- a/MULTITASKING.md
++++ b/MULTITASKING.md
+@@ -35,7 +35,7 @@
+ ```
+
+ The example below makes that song. Use your usual execution directory
+-for normal use. [CCT_OPEN_SOUND](cct_os9.asm#L1930) loads `cctsound`
++for normal use. [CCT_OPEN_SOUND](cct_os9.asm#L1931) loads `cctsound`
+ on demand. It contains a driver and the [cctq descriptor](cctq.asm).
+ Bundling the driver with the larger program required a second system
+ mapping and returned error 237 on stock EOU. The separate file keeps
+@@ -56,12 +56,12 @@
+   loads. If a widget opened during playback holds even one page there,
+   the next launch can fail despite plenty of free physical RAM.
+
+-Follow [CCT_OPEN_SOUND](cct_os9.asm#L1930) into [Attach](cctinstall.inc#L29).
++Follow [CCT_OPEN_SOUND](cct_os9.asm#L1931) into [Attach](cctinstall.inc#L29).
+ I$Attach skips the SCF input buffer. IOMan owns one page for the
+ device. Attach points the temporary service at the linked driver.
+ On a busy desktop the disk reader can need both other pages.
+
+-[CCT_CLAIM](cct_os9.asm#L1966) calls [Install](cctinstall.inc#L81).
++[CCT_CLAIM](cct_os9.asm#L1975) calls [Install](cctinstall.inc#L81).
+ It verifies the caller and device, then asks for one page for the
+ service. If memory is short, the player detaches and yields before
+ retrying. Only error 207 is retried, up to 16 attempts in total.
+@@ -134,11 +134,11 @@
+    `vgmBufferEndPtr`, `VGM_GET_RAM_BLOCK` maps the next block without
+    losing A. The last block ends at its actual byte count.
+ 3. With the value in B, `CCT_WRITE_PSG` passes the pair to
+-   [CCT_QUEUE](cct_os9.asm#L1714). Each [five-byte record](cct.d) holds
++   [CCT_QUEUE](cct_os9.asm#L1715). Each [five-byte record](cct.d) holds
+    a deadline, an operation, a register and a value. The PSG, GMC and
+    both OPL banks share this path.
+-4. [VGM_YM2149_WAIT_SAMPLES](cct_os9.asm#L1497) calls
+-   [CCT_WAIT_SAMPLES](cct_os9.asm#L1602). At 60 Hz, 400 plus 335 samples
++4. [VGM_YM2149_WAIT_SAMPLES](cct_os9.asm#L1498) calls
++   [CCT_WAIT_SAMPLES](cct_os9.asm#L1603). At 60 Hz, 400 plus 335 samples
+    make one nominal tick. The NTSC CoCo clock actually takes about 736
+    samples per tick. After 400 samples a write rounds up to tick 1.
+    After another 335 the total is 735 and the next write also goes to
+@@ -158,9 +158,9 @@
+
+ ## Why a group of OPL writes can share a deadline
+
+-Follow [VGM_CMD_CHIP_2](cct_os9.asm#L1262) through the first write of
++Follow [VGM_CMD_CHIP_2](cct_os9.asm#L1263) through the first write of
+ `5F 40 10  5F 41 11  62`. The first three bytes queue register
+-`$40` with value `$10` on bank 1. [CCT_OPL_MORE](cct_os9.asm#L1677)
++`$40` with value `$10` on bank 1. [CCT_OPL_MORE](cct_os9.asm#L1678)
+ sees another `$5F`. With no wait between them, it appends register
+ `$41` and value `$11` with the same bank and deadline. Both writes
+ still reach the chip in order. Y now points at `$62`, so the original
+@@ -220,7 +220,7 @@
+ checks the launch hint and console paths. The player reads keys only
+ in the interactive mode. [CCT_Panel](cctpanel.inc#L102) checks the
+ driver clock after a queue handoff or sleep. During a long refill,
+-[CCT_MID_BLOCK](cct_os9.asm#L1817) also checks for a key or an open
++[CCT_MID_BLOCK](cct_os9.asm#L1818) also checks for a key or an open
+ directory. The partial block stays private until publication. The decoder can be far
+ ahead of the music, so the bar follows the clock. The high byte of
+ status X is now the number of ready blocks. The low byte is the state.
+@@ -236,12 +236,19 @@
+
+ ## Who stops the music?
+
++[CCT_Draw](cctpanel.inc#L253) hides the cursor with the first frame.
++When only time changes, [CCT_Refresh](cctpanel.inc#L352) writes the
++progress row in place. Browse confines these writes to the left pane.
++[CCT_PanelEnd](cctpanel.inc#L225) restores the normal Shell cursor.
++The three-tick yield before loading gives Shell time to wait. Only
++Install can decide whether the parent is actually waiting.
++
+ Q opens the quit prompt. S stops. F closes the panel and lets this
+ track finish without advancing. The foreground process keeps its
+ queue and Shell waits for it. Use & at launch for a free prompt.
+
+
+-[CCT_FINISH](cct_os9.asm#L1866) waits for the last rest and the driver's
++[CCT_FINISH](cct_os9.asm#L1867) waits for the last rest and the driver's
+ mute before advancing the playlist. BREAK or an external `S$Intrpt`
+ cancels the remaining music. The driver silences the chip and restores
+ the audio bit and any saved PSG control. The player releases the song
+@@ -267,7 +274,8 @@
+ All 520 OPL2 writes arrived in order in 40.886 s against 40.884 s
+ expected. Restart also worked when the desktop opened during playback.
+
+-In a six-minute OPL3 test, another process opened a file, read
++Before restoring register spacing, a six-minute OPL3 test ran alongside
++a second process. It opened a file, read
+ 256 bytes and closed it 3,200 times without sleeping. All 131,860
+ writes reached the chip in order in 359.997 s. A twelve-minute run
+ with 6,400 reads delivered all 263,720 writes. Timing within a burst
+@@ -277,11 +285,12 @@
+ per interrupt, four passes send 22, 22, 22 and 20. Peak lateness in
+ that test fell from 82 to 51 ms. Real music can have larger bursts.
+
+-The driver now checks the end of the eight-record cache once per
+-pair of records and tests for OPL first. Raising the limit alone
++The driver checks the cache before each record and tests for OPL
++first. Both banks share the register delays in WriteChip. Raising the limit alone
+ can keep other devices waiting too long. On the emulated
+-HD6309 the longest callback in the twelve-minute run took 2.659 ms.
+-A separate test with 21 final writes and immediate mute took 3.129 ms.
++HD6309 the longest callback in a twelve-minute repeat with restored
++OPL spacing took 2.868 ms.
++A separate test with 21 final writes and immediate mute took 3.329 ms.
+ Error 246 still protects against a genuinely empty queue.
+
+ On this EOU build, launching the disk utility by full path could

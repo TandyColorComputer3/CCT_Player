@@ -1,0 +1,60 @@
+diff --git a/cctsound.asm b/cctsound.asm
+--- a/cctsound.asm
++++ b/cctsound.asm
+@@ -386,7 +386,7 @@
+ ; a sixth tick. With 22 we finish in four. Keep this work bounded
+ ; so the keyboard and disk drivers also get their turn. In HD6309
+ ; MAME at 1.78 MHz, the longest pass in the 12-minute OPL test took
+-; 2.659 ms. A separate last group of 21 writes plus mute took 3.129 ms.
++; 2.868 ms. A separate last group of 21 writes plus mute took 3.329 ms.
+ ; End and starvation add one fixed mute sequence before we return.
+ IRQ   lda #$80
+       sta Packet+Vi.Stat,U
+@@ -628,28 +628,34 @@
+ ; so test for it first and use the record to choose the bank.
+ ; IRQ only. X points to the record, U to our data. Save the live slot
+ ; in B through the port writes. Restore it before returning. D and
+-; flags change. X, Y, U and the interrupt masks are preserved.
++; flags change. OPL also uses Y. X, U and interrupt masks survive.
+ WriteChip
+       bsr SelectSlot
+       lda Chip,U
+       cmpa #CCT_OPL0
+       bne WriteCart
++      ldy #ymf_rsel_0
+       lda 2,X
+       cmpa #CCT_OPL1
+-      beq BankOne
++      bne OPLPort
++      leay 2,Y
++; Both pitches returned on the physical Mega Mini with these delays.
++; In MAME the address-to-data gap rose from 7.82 to 11.17 us.
++; Keep both delay pairs. The IRQ already treats Y as scratch.
++; X still addresses our private record, B holds the live MPI byte.
++; IRQ masks stay set for the extra cycles. Still at most 22 records
++; per pass. Restore the slot after every pair, even during a burst.
++OPLPort
+       lda 3,X
+-      sta >ymf_rsel_0
+-      lbrn WriteChip
++      sta ,Y
++      lbrn OPLPort
++      lbrn OPLPort
+       lda 4,X
+-      sta >ymf_data_0
+-      bra Restore
+-BankOne
+-      lda 3,X
+-      sta >ymf_rsel_1
+-      lbrn WriteChip
+-      lda 4,X
+-      sta >ymf_data_1
+-      bra Restore
++      sta 1,Y
++      lbrn OPLPort
++      lbrn OPLPort
++      stb >mpi_reg
++      rts
+ WriteCart
+       cmpa #CCT_GMC
+       beq WriteGMC
