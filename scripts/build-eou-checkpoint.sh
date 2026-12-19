@@ -3,6 +3,10 @@
 # Print just the source directory so callers can inspect the listing or modules.
 set -eu
 cd "$(dirname "$0")/.."
+# An archive may be unpacked under another checkout. Stop Git from
+# using that parent's path prefix and silently skipping every patch.
+GIT_CEILING_DIRECTORIES=$(dirname "$(pwd -P)")
+export GIT_CEILING_DIRECTORIES
 stage=${1:-handoff}
 target=$stage
 case "$stage" in
