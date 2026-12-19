@@ -14,6 +14,9 @@ The root assembly is an earlier experiment. The [panel patch](../tools/cct-eou-p
 applies after handoff. The [navigation change](EOU-NAVIGATION.md)
 then adds key checks during long refills. The builder adds the [window query](../tools/cct-window.inc),
 [display and keys](../tools/cctpanel.inc) and [browser](../tools/cctbrowse.inc).
+Finally it applies the [OPL delays](../tools/cct-eou-opl-spacing.patch)
+and [foreground and display changes](../tools/cct-eou-display.patch).
+See the [hardware and MAME results](EOU-OPL-SPACING.md).
 
 Install **both** binaries in the execution directory. The private install
 request changed to $8F because the status contract changed. Start fresh
@@ -25,7 +28,7 @@ chx /h1
 cctplay /h1/song
 ```
 
-For the previous panel build use panel-v1. For rollback without the
+Use panel-v2 for the previous navigation build or panel-v1 for the first panel. For rollback without the
 interface build handoff and use both of its files. Neither build
 requires an OS9Boot or startup change.
 
@@ -38,10 +41,16 @@ requires an OS9Boot or startup change.
   playlist mode. The player checks the header first. Unsupported chip
   or decoder errors can still occur after the switch. Open M3U from
   the command line. Auto Play and Next reflect the existing playlist.
-- Q opens a prompt. S stops. F removes the panel and lets this track
-  finish, skipping subsequent playlist entries. The same process owns
-  refills and cleanup, so Shell waits. Already queued repeats still play.
-  Other keys dismiss the prompt. For a free prompt launch with &.
+- Q opens the quit prompt. Esc dismisses it and returns to the player.
+  Any key other than S or F also returns to the player.
+- Q then S stops the music, releases resources and returns to Shell.
+- Q then F closes the display and prints “Finishing track...”.
+  **Shell waits until the current track ends.** The same foreground
+  process still refills the queue and cleans up. Already queued repeats
+  still play. The player skips the next playlist entry.
+- For an immediately available prompt, launch with `&` from the start.
+  Background playback leaves the keyboard alone and has no panel.
+  Transferring foreground playback to a background owner remains open.
 - The bar tracks score time at approximately 60 ticks per second.
   Unknown duration shows elapsed time. Narrow or short windows shorten
   fields or show one row. In one row, Browse shows the selection alone.
@@ -80,7 +89,7 @@ same five pages. The queue, IRQ budget and dense OPL rules are unchanged.
 
 ## MAME observations for panel-v1
 
-See [current results](EOU-NAVIGATION.md) for the faster panel build.
+See [panel-v2 results](EOU-NAVIGATION.md) for the faster panel build.
 
 Patched Mega Mini MAME 0.289, NTSC HD6309, 2 MiB, stock EOU, GShell,
 Calculator and Calendar. Disposable images only. The runner compared
@@ -141,7 +150,8 @@ python3 $s/check-eou-refills.py --minutes 12 --budget 22 double22
 
 ## Still to verify
 
-**NOT RUN on the physical CoCo.** Start with GShell and both widgets.
+**Physical follow-up.** See [STEADY26 results](EOU-OPL-SPACING.md)
+for the current panel. Start with GShell and both widgets.
 Listen for a missing beat, a stretched note or a click when opening
 folders during CoCoSDC activity. Check that B restores the same song,
 S silences it, F skips the next track, and a second launch works.

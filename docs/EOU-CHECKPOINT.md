@@ -1,4 +1,4 @@
-# Stock EOU research checkpoint · December 17, 2026
+# Stock EOU research checkpoint · STEADY26
 
 The [reader startup fix](EOU-READER-207.md) remains the default build.
 Use [panel](EOU-COMPACT-PLAYER.md) for the interactive player and Browse.
@@ -31,15 +31,17 @@ the research root. No other checkout or unpublished Git object is needed.
 
 ### Interactive builds
 
-Use the same command with `panel` for faster navigation or `panel-v1`
-for the first Browse implementation. Both share the same driver bundle.
+Use `panel` for the [paced driver and steady display](EOU-OPL-SPACING.md).
+The earlier builds retain their original binaries.
 The [window probe](EOU-TEXT-WINDOW.md) is a standalone test.
 
 | Stage and output | Bytes | OS-9 CRC | SHA-256 |
 | --- | ---: | --- | --- |
 | panel-v1 cctplay | 11,335 | FCEC7C | `9ed481d871bc87d26348df51abc44812aa909968a11036957c0f10157b0f7fbe` |
-| panel cctplay | 11,377 | 832DBE | `2253a16a34f924129062636e9e61b6ac9acb8fdeca4ae38439dfc5a9b616f747` |
-| Both cctsound | 1,838 | CC7CF8 driver, DC1855 descriptor | `45575d244da168522337586f531c28fa7892e6ff4fa5314193884318cf7b60f9` |
+| panel-v2 cctplay | 11,377 | 832DBE | `2253a16a34f924129062636e9e61b6ac9acb8fdeca4ae38439dfc5a9b616f747` |
+| panel-v1 and panel-v2 cctsound | 1,838 | CC7CF8 driver, DC1855 descriptor | `45575d244da168522337586f531c28fa7892e6ff4fa5314193884318cf7b60f9` |
+| panel cctplay | 11,529 | BA7AD3 | `49962830745b05097766082c0f0672930867f69f201a1d098c112ffb79d2d665` |
+| panel cctsound | 1,840 | 822724 driver, DC1855 descriptor | `8b9120d4525df6d3b6f3a38a9c378925db81d13d3dc12a99f1df303d3d01f7e0` |
 
 ## Reading and rollback order
 
@@ -58,7 +60,8 @@ build launch and use both of its files together. The claim protocol changed.
 | launch | [Can the disk job start first?](EOU-DISK-FIRST.md) See [Shell+ and error 237](EOU-SHELL-237.md). |
 | handoff | [Can the reader keep running during startup?](EOU-READER-207.md) |
 | panel-v1 | [Can I browse while a track plays?](EOU-COMPACT-PLAYER.md) |
-| panel | [How do we check keys during a long refill?](EOU-NAVIGATION.md) |
+| panel | [Why restore the OPL delays and update only the clock area?](EOU-OPL-SPACING.md) |
+| panel-v2 | [How do we check keys during a long refill?](EOU-NAVIGATION.md) |
 
 ## Evidence and limits
 

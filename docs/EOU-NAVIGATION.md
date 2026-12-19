@@ -1,11 +1,11 @@
 # Browse during long queue refills
 
 Run from the research root with LWASM, Git and ToolShed. The default
-remains handoff. Use panel-v1 for the earlier display and panel for
-the faster one. The [controls](EOU-COMPACT-PLAYER.md) are unchanged.
+remains handoff. Use panel-v1 for the earlier display and panel-v2 for
+the faster one measured here. See [current panel](EOU-OPL-SPACING.md). The [controls](EOU-COMPACT-PLAYER.md) are unchanged.
 
 ```sh
-out=$(sh scripts/build-eou-checkpoint.sh panel)
+out=$(sh scripts/build-eou-checkpoint.sh panel-v2)
 echo "$out"
 os9 ident "$out/build/cctplay" "$out/build/cctsound"
 ```
@@ -35,7 +35,7 @@ key handler. Frame measures scheduled time to the first successful
 display write return after that key. Neither measures physical display
 latency or time to list every entry.
 
-| Measurement | panel-v1 | panel |
+| Measurement | panel-v1 | panel-v2 |
 | --- | ---: | ---: |
 | First five keys, slowest input | 4.209 s | 0.988 s |
 | First five keys, slowest frame | 4.268 s | 1.840 s |

@@ -1,0 +1,52 @@
+PASS ui-browse  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w32-6  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w40-4  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w32-1  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS ui-switch  [246, 13] ordered writes, expected keys, ownership and teardown
+PASS ui-finish  [520] ordered writes, expected keys, ownership and teardown
+PASS ui-panel  [194, 13] ordered writes, expected keys, ownership and teardown
+PASS invalid  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS collect  0 expected 237, 9 completions, 3200 reads, restored maps
+PASS cycles  5 attachment attempts, 82.200 s to fill, 2174/3200 reads during playback, replay and snapshots checked
+PASS dense  4 attachment attempts, 81.417 s to fill, 2217/3200 reads during playback, replay and snapshots checked
+cycles  131860 ordered writes, 0 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+dense  131860 ordered writes, 0 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+PASS double22  263720 ordered writes, 6142/6400 reads during playback, 141 refills, minimum 23 ready at publication
+  peak 51.559 ms at 90.000 s (write 33026), p95 33.381 ms, earliest -50.882 ms, max callback 2.868 ms, writes per burst → callbacks {61: 3, 86: 4, 25: 2}
+PASS cycles  5 attachment attempts, 82.200 s to fill, 2174/3200 reads during playback, replay and snapshots checked
+131860 ordered writes, minimum 19 blocks at refill
+peak 51.549 ms at 90.000 s (write 33026), p95 38.390 ms, earliest -25.463 ms, max callback 2.864 ms, writes per burst → callbacks {61: 3, 86: 4, 25: 2}
+input seconds: first five peak 0.724, all 15 median 0.676, peak 0.987
+  0.144 0.255 0.724 0.283 0.697 0.826 0.987 0.676 0.357 0.500 0.919 0.242 0.826 0.781 0.466
+frame seconds: first five peak 1.119, all 15 median 0.956, peak 1.953
+  0.962 1.119 0.894 0.453 0.740 1.647 1.953 0.956 0.527 0.542 1.086 0.308 0.995 1.054 0.508
+demo startup, OS9Boot, disks, widgets, map/IRQ/DAT/service checks passed
+Solo.vgm 24.03 seconds, 0 concurrent reads, 109 writes of 109
+Pairs.vgm 9.013 seconds, 0 concurrent reads, 1080 writes of 1080
+Dense.vgm 45.602 seconds, 0 concurrent reads, 16727 writes of 43933
+Solo.vgm 24.028 seconds, 0 concurrent reads, 109 writes of 109
+song 40.048 seconds, 0 concurrent reads, 11966 writes of 98077
+ending startup, OS9Boot, disks, widgets, map/IRQ/DAT/service checks passed
+ending/long 1.014 seconds, 0 concurrent reads, 29 writes of 29
+Replay matched 13 writes
+PCM at 125 seconds [722, 722]
+PCM at 149 seconds [1021, 1021]
+PCM at 178 seconds [722, 722]
+PCM at 236 seconds [722, 722]
+PCM at 280 seconds [6274, 6461]
+demo 115 time updates without erase or title
+demo 5 cursor hide/restore pairs
+break 1 cursor hide/restore pairs
+cycles 161 time updates without erase or title
+cycles 2 cursor hide/restore pairs
+ui-finish 1 cursor hide/restore pairs
+ui-panel 1 cursor hide/restore pairs
+ui-browse 2 cursor hide/restore pairs
+ui-switch 2 cursor hide/restore pairs
+w32-1 2 cursor hide/restore pairs
+w32-6 2 cursor hide/restore pairs
+w40-4 2 cursor hide/restore pairs
+invalid 2 cursor hide/restore pairs
+dense 1 cursor hide/restore pairs
+collect 1 cursor hide/restore pairs
+double22 1 cursor hide/restore pairs
