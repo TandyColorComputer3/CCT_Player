@@ -1,6 +1,7 @@
-# Stock EOU research checkpoint · SKIP26
+# Stock EOU research checkpoint · SEEK26
 
 The [reader startup fix](EOU-READER-207.md) remains the default build.
+Use [seek](EOU-SEEK.md) for held arrows, Browse paging and CCT progress.
 Use [skip](EOU-SKIP.md) for previous and next on the main player.
 Use [hold](EOU-HOLD.md) to retain the main display between songs.
 Use [edge](EOU-EDGE.md) for folder playback and the final-second bar.
@@ -17,7 +18,7 @@ The [builder](../scripts/build-eou-checkpoint.sh) creates a fresh directory
 under build and prints its name. It does not mount or edit boot media.
 
 ```sh
-out=$(sh scripts/build-eou-checkpoint.sh skip)
+out=$(sh scripts/build-eou-checkpoint.sh seek)
 echo "$out"
 os9 ident "$out/build/cctplay" "$out/build/cctsound"
 shasum -a 256 "$out/build/cctplay" "$out/build/cctsound"
@@ -29,8 +30,8 @@ The [base source](../tools/cct-eou-base) preserves the six changed files
 from local contribution 2af51fd. Its three unchanged includes come from
 the research root. No other checkout or unpublished Git object is needed.
 
-The example builds SKIP26. The following two reference outputs are for
-`handoff` (the default when no stage is given). SKIP26 hashes appear below.
+The example builds SEEK26. The following two reference outputs are for
+`handoff` (the default when no stage is given). SEEK26 hashes appear below.
 
 | Output | Bytes | OS-9 CRC | SHA-256 |
 | --- | ---: | --- | --- |
@@ -39,7 +40,7 @@ The example builds SKIP26. The following two reference outputs are for
 
 ### Interactive builds
 
-Use `skip` for the latest interactive player. The [paced driver and steady display](EOU-OPL-SPACING.md) first appeared in `panel`.
+Use `seek` for the latest interactive player. The [paced driver and steady display](EOU-OPL-SPACING.md) first appeared in `panel`.
 The earlier builds retain their original binaries.
 The [window probe](EOU-TEXT-WINDOW.md) is a standalone test.
 
@@ -60,10 +61,12 @@ The [window probe](EOU-TEXT-WINDOW.md) is a standalone test.
 | hold cctsound | 1,843 | FDC471 driver, DC1855 descriptor | Same as finish |
 | skip cctplay | 12,506 | 34A02C | `03078ce8794bc6358bdb21bf31ad019ff1b9a4746b07c9e41112992a2a0d243e` |
 | skip cctsound | 1,843 | FDC471 driver, DC1855 descriptor | Same as finish |
+| seek cctplay | 13,224 | A963AE | `a010054c30a17a06f992cfcfa37f8642409d55281f3b4e6d9ede6ad130cfa51f` |
+| seek cctsound | 1,843 | 80E425 driver, DC1855 descriptor | `1238f2e98285527345d9c24073cbdd54ffb4389bd5f9f2c2c4afa90ed80b2295` |
 
 ## Reading and rollback order
 
-Pass any stage name to the builder. For the preceding player, build `hold`.
+Pass any stage name to the builder. For the preceding player, build `skip`.
 Always use the player and companion from the same stage. The claim
 protocol changed at `handoff` and again at `finish`.
 
@@ -86,6 +89,13 @@ protocol changed at `handoff` and again at `finish`.
 | edge | [How do folder order and the final second work?](EOU-EDGE.md) |
 | hold | [How does the main player stay visible during loading?](EOU-HOLD.md) |
 | skip | [How do the arrows change tracks without disturbing Browse?](EOU-SKIP.md) |
+| seek | [How do held keys and CCT progress work?](EOU-SEEK.md) |
+
+## SEEK26 evidence and limits
+
+The [SEEK26 report](eou-seek-checks.txt) covers register comparisons,
+progress frames, disk load and cartridge readback. Use a matched pair.
+The status call now returns a clock sample in A. Physical checks remain open.
 
 ## SKIP26 evidence and limits
 

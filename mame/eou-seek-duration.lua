@@ -1,0 +1,12 @@
+return function(on)
+ on(112,'@before')
+ on(114,'chx /h1')
+ on(120,'cctplay /h1/bars.m3u')
+ on(130,'@vgm')
+ on(150,'@cct')
+ on(206,'@full')
+ on(214,'@again')
+ on(223,'@unknown')
+ on(235,'@loop')
+ on(421,'@after')
+end

@@ -1,0 +1,112 @@
+SEEK26  HD6309 2 MiB stock EOU, GShell, Calculator, Calendar
+MAME captures, no physical qualification. See EOU-SEEK.md for scope and schedules.
+a010054c30a17a06f992cfcfa37f8642409d55281f3b4e6d9ede6ad130cfa51f  cctplay
+1238f2e98285527345d9c24073cbdd54ffb4389bd5f9f2c2c4afa90ed80b2295  cctsound
+3d5611a0f3be66b6483e8ed0a3a84d2161344db86c72d9b1918d38f42ae66010  SEEK26.DSK
+9a29db8bcde813425ed063c5075305a10d2b03455244e2c843c809a050bd65be  library/SEEK26.VHD
+
+Header for : cctplay
+Module size: $33A8  #13224
+Module CRC : $A963AE (Good)
+Hdr parity : $B2
+Exec. off  : $0F32  #3890
+Data size  : $196F  #6511
+Edition    : $0D  #13
+Ty/La At/Rv: $11 $80
+Prog mod, 6809 Obj, re-ent, R/O
+
+Header for : CCTSound
+Module size: $70D  #1805
+Module CRC : $80E425 (Good)
+Hdr parity : $D0
+Exec. off  : $0017  #23
+Data size  : $0023  #35
+Edition    : $03  #3
+Ty/La At/Rv: $E1 $80
+Device Driver mod, 6809 Obj, re-ent, R/O
+
+Header for : cctq
+Module size: $26  #38
+Module CRC : $DC1855 (Good)
+Hdr parity : $FC
+File Mgr   : SCF
+Driver     : CCTSound
+Edition    : $01  #1
+Ty/La At/Rv: $F1 $80
+Device Descriptor mod, 6809 Obj, re-ent, R/O
+
+Paired playback, timing, selection, duration and readback
+PASS bad no OPL start, PSG restart with 27s bar
+PASS bad3 no OPL start, PSG restart with 27s bar
+PASS both OPL CCT selections rejected in Browse, 3746 PSG writes unchanged
+OBSERVED echo-base ff41 matches 0/984, nonzero reads 0
+OBSERVED echo-base ff5f matches 99/1893, nonzero reads 0
+OBSERVED echo-both ff41 matches 0/984, nonzero reads 0
+OBSERVED echo-both ff5f matches 1893/1893, nonzero reads 1794
+PASS bar 00:09 from empty to full, 9.016s
+PASS bar 01:12 from empty to full, 71.589s
+PASS bar 00:09 from empty to full, 9.024s
+PASS bar 00:09 from empty to full, 9.014s
+PASS bar 03:00 from empty to full, 180.018s
+PASS long OPL3 CCT elapsed first, bar at 01:05/03:38, full on last second
+PASS Browse edge and page selection, single start
+PASS Browse first five names in 0.193s from input, 6 entries cached
+PASS SEEK26-trial 25s, 118 restore writes, 292 ordered writes, last write offset 24.982s
+PASS SEEK26-trial 13s, 118 restore writes, 342 ordered writes, last write offset 12.972s
+PASS SEEK26-opl 28s, 120 restore writes, 1304 ordered writes, last write offset 27.956s
+PASS SEEK26-opl 14s, 85 restore writes, 432 ordered writes, last write offset 14.022s
+PASS acid 10s, 148 restore writes, 230 ordered writes, last write offset 9.919s
+PASS acid 5s, 70 restore writes, 426 ordered writes, last write offset 5.007s
+PASS seek-psg 15s, 14 restore writes, 1370 ordered writes, last write offset 15.022s
+PASS seek-psg 13s, 14 restore writes, 1660 ordered writes, last write offset 13.017s
+PASS seek-ay 15s, 14 restore writes, 332 ordered writes, last write offset 15.026s
+PASS seek-ay 9s, 14 restore writes, 312 ordered writes, last write offset 9.016s
+PASS seek-gmc 15s, 13 restore writes, 1078 ordered writes, last write offset 15.021s
+PASS seek-gmc 11s, 13 restore writes, 1021 ordered writes, last write offset 11.019s
+
+Regression schedules use Enter for directory traversal
+PASS move 18 keys, Solo Pairs Solo Pairs Solo Solo Dense Solo, [32, 36, 36, 1080, 69, 38, 2741, 38] ordered writes, cleanup
+PASS middle 14 keys, Solo Pairs Last Pairs Solo Pairs Last Pairs, [24, 32, 32, 40, 60, 38, 34, 1080] ordered writes, cleanup
+PASS handoff held 0.370 s, one replacement frame 28.6 ms after Start
+PASS switchmain held 3.624 s, one replacement frame 10.9 ms after Start
+PASS small32-6 held 0.291 s, one replacement frame 18.7 ms after Start
+PASS small40-4 held 0.291 s, one replacement frame 19.2 ms after Start
+PASS small32-1 held 0.291 s, one replacement frame 16.9 ms after Start
+PASS missing successor, no second start, cursor restored
+PASS stay  [273, 13, 233] ordered writes, 4 marker moves, 0 list scrolls, idle view and cleanup
+PASS roll  [520, 13] ordered writes, 4 marker moves, 2 list scrolls, idle view and cleanup
+PASS wall frames and cleanup, [109, 1080] ordered writes
+PASS folder frames and cleanup, [60, 109, 3917] ordered writes
+PASS mixed frames and cleanup, [72, 1080, 109] ordered writes
+PASS final frames and cleanup, [72, 1080] ordered writes
+PASS early frames and cleanup, [13, 13] ordered writes
+Solo Stop 76 ordered writes
+Pairs Complete 1080 ordered writes
+Pairs Complete 1080 ordered writes
+Dense Stop 10610 ordered writes
+Solo Complete 109 ordered writes
+PASS SEEK26 direct disk, selection, idle, replay, Q B, Q S, Q F with DIR, nonzero OPL samples and teardown
+PASS life2  F handler to launcher exit 0.025 s, DIR ran with 22.879 s left, 338/520 writes and 0 publications after exit, replay and cleanup verified
+PASS load2  5 attachment attempts, 94.542 s to fill, 2086/3200 reads during playback, replay and snapshots checked
+PASS load2  F handler to launcher exit 1.655 s, DIR ran with 294.196 s left, 110571/131860 writes and 47 publications after exit, replay and cleanup verified
+PASS later  1 attachment attempts, 96.302 s to fill, 2047/3200 reads during playback, replay and snapshots checked
+131860 ordered writes, minimum 22 blocks at refill
+peak 51.462 ms at 90.000 s (write 33026), p95 38.308 ms, earliest -25.546 ms, max callback 2.864 ms, writes per burst → callbacks {61: 3, 86: 4, 25: 2}
+input seconds: first five peak 1.267, all 15 median 0.676, peak 1.400
+  0.356 0.058 1.267 0.505 1.114 0.548 0.179 0.901 1.019 1.400 0.930 0.122 0.947 0.676 0.180
+frame seconds: first five peak 2.254, all 15 median 1.217, peak 2.356
+  1.006 0.104 1.469 2.254 1.163 0.746 0.220 1.664 1.671 2.356 1.573 0.167 1.704 1.217 0.228
+PASS ui-browse  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w32-6  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w40-4  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w32-1  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS ui-finish  [520] ordered writes, expected keys, ownership and teardown
+PASS ui-panel  [182, 13] ordered writes, expected keys, ownership and teardown
+PASS invalid  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS collect  0 expected 237, 9 completions, 3200 reads, restored maps
+PASS later  1 attachment attempts, 96.302 s to fill, 2047/3200 reads during playback, replay and snapshots checked
+PASS dense  4 attachment attempts, 79.348 s to fill, 2203/3200 reads during playback, replay and snapshots checked
+later  131860 ordered writes, 0 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+dense  131860 ordered writes, 0 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+PASS double22  263720 ordered writes, 6155/6400 reads during playback, 141 refills, minimum 23 ready at publication
+  peak 51.557 ms at 90.000 s (write 33026), p95 33.382 ms, earliest -50.882 ms, max callback 2.868 ms, writes per burst → callbacks {61: 3, 86: 4, 25: 2}
