@@ -17,10 +17,11 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def check(root):
+def check(root, first=254):
     launch["check"](root)
-    require((root / "tasks.lua").read_bytes() ==
-            (here.parent / "mame/eou-navigation.lua").read_bytes(), "wrong key schedule")
+    template = (here.parent / "mame/eou-navigation.lua").read_bytes()
+    expected = template.replace(b"local t=254+", f"local t={first}+".encode())
+    require((root / "tasks.lua").read_bytes() == expected, "wrong key schedule")
     log = (root / "run.log").read_text().splitlines()
     keys = [int(s.split()[1]) for s in log if s.startswith("KEY")]
     require(keys == [98, 10, 9, 8, 98] * 3, "unexpected key sequence")
@@ -43,7 +44,7 @@ def check(root):
     results = [s.split() for s in log if s.startswith("RESULT ")]
     inputs = [float(r[1]) for r in results if r[2] == "input"]
     paints = [float(r[1]) for r in results if r[2] == "paint" and r[3] == "0"]
-    schedule = [254 + 65 * cycle + delta for cycle in range(3) for delta in (0, 12, 20, 38, 58)]
+    schedule = [first + 65 * cycle + delta for cycle in range(3) for delta in (0, 12, 20, 38, 58)]
     last_read = max(float(s.split()[1]) for s in log if s.startswith("READ "))
     latency, frames = [], []
     for t, received, limit in zip(schedule, inputs, schedule[1:] + [last_read], strict=True):
@@ -60,5 +61,8 @@ def check(root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("captures", type=Path, nargs="+")
-    for path in parser.parse_args().captures:
-        check(path)
+    parser.add_argument("--first", type=int, default=254,
+                        help="first key in seconds, must match the captured Lua schedule")
+    args = parser.parse_args()
+    for path in args.captures:
+        check(path, args.first)
