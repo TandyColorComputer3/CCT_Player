@@ -1,0 +1,45 @@
+PASS move 18 keys, Solo Pairs Solo Pairs Solo Solo Dense Solo, [31, 36, 36, 1080, 69, 38, 2741, 38] ordered writes, cleanup
+PASS middle 14 keys, Solo Pairs Last Pairs Solo Pairs Last Pairs, [23, 32, 32, 40, 60, 38, 34, 1080] ordered writes, cleanup
+PASS handoff held 0.369 s, one replacement frame 29.0 ms after Start
+PASS switchmain held 3.611 s, one replacement frame 14.6 ms after Start
+PASS small32-6 held 0.291 s, one replacement frame 18.7 ms after Start
+PASS small40-4 held 0.291 s, one replacement frame 19.3 ms after Start
+PASS small32-1 held 0.291 s, one replacement frame 16.9 ms after Start
+PASS missing successor, no second start, cursor restored
+PASS wall frames and cleanup, [109, 1080] ordered writes
+PASS folder frames and cleanup, [60, 109, 3917] ordered writes
+PASS mixed frames and cleanup, [72, 1080, 109] ordered writes
+PASS final frames and cleanup, [72, 1080] ordered writes
+PASS early frames and cleanup, [13, 13] ordered writes
+Solo Stop 76 ordered writes
+Pairs Complete 1080 ordered writes
+Pairs Complete 1080 ordered writes
+Dense Stop 10627 ordered writes
+Solo Complete 109 ordered writes
+PASS SKIP26 direct disk, selection, idle, replay, Q B, Q S, Q F with DIR, nonzero OPL samples and teardown
+PASS stay  [285, 13, 234] ordered writes, 4 marker moves, 0 list scrolls, idle view and cleanup
+PASS roll  [520, 13] ordered writes, 4 marker moves, 3 list scrolls, idle view and cleanup
+PASS ui-browse  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w32-6  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w40-4  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w32-1  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS ui-finish  [520] ordered writes, expected keys, ownership and teardown
+PASS ui-panel  [194, 13] ordered writes, expected keys, ownership and teardown
+PASS invalid  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS collect  0 expected 237, 9 completions, 3200 reads, restored maps
+PASS cycles  1 attachment attempts, 94.755 s to fill, 2058/3200 reads during playback, replay and snapshots checked
+PASS dense  3 attachment attempts, 70.109 s to fill, 2317/3200 reads during playback, replay and snapshots checked
+cycles  131860 ordered writes, 0 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+dense  131860 ordered writes, 0 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+PASS double22  263720 ordered writes, 6156/6400 reads during playback, 141 refills, minimum 23 ready at publication
+  peak 51.561 ms at 90.000 s (write 33026), p95 33.382 ms, earliest -50.881 ms, max callback 2.868 ms, writes per burst → callbacks {61: 3, 86: 4, 25: 2}
+PASS life2  F handler to launcher exit 0.025 s, DIR ran with 22.495 s left, 326/520 writes and 0 publications after exit, replay and cleanup verified
+PASS load2  3 attachment attempts, 92.995 s to fill, 2063/3200 reads during playback, replay and snapshots checked
+PASS load2  F handler to launcher exit 0.527 s, DIR ran with 296.866 s left, 112035/131860 writes and 48 publications after exit, replay and cleanup verified
+PASS cycles  1 attachment attempts, 94.755 s to fill, 2058/3200 reads during playback, replay and snapshots checked
+131860 ordered writes, minimum 22 blocks at refill
+peak 51.546 ms at 90.000 s (write 33026), p95 38.394 ms, earliest -25.459 ms, max callback 2.864 ms, writes per burst → callbacks {61: 3, 86: 4, 25: 2}
+input seconds: first five peak 0.852, all 15 median 0.626, peak 1.366
+  0.185 0.852 0.044 0.166 0.306 1.304 0.682 0.956 0.381 0.331 0.259 0.663 0.626 1.366 0.663
+frame seconds: first five peak 1.546, all 15 median 0.982, peak 2.517
+  0.364 0.899 0.982 1.546 0.356 2.136 0.730 1.361 1.316 0.388 2.430 0.713 1.248 2.517 0.720

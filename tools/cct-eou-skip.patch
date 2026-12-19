@@ -1,0 +1,330 @@
+diff --git a/cct_os9.asm b/cct_os9.asm
+--- a/cct_os9.asm
++++ b/cct_os9.asm
+@@ -2226,6 +2226,8 @@
+ ; Running before replacing them. Stop and final EOF restore Shell.
+       tsta
+       bne   CCT_CheckBrowse
++      tst   <uiChange         ; arrow key, including Left on the last song
++      bne   CCT_KeepView
+       tst   <abortFlag
+       bne   CCT_EndView
+       ldx   <uiNext
+diff --git a/cctpanel.inc b/cctpanel.inc
+--- a/cctpanel.inc
++++ b/cctpanel.inc
+@@ -195,6 +195,15 @@
+       cmpa #10
+       lbeq BrowseDown
+ PanelKey
++; Only the playing view owns Left and Right. Browse keeps its
++; directory keys. The quit question accepts only its own answers.
++      tstb
++      bne PanelCommand
++      cmpa #8
++      lbeq CCT_Previous
++      cmpa #9
++      lbeq CCT_NextSong
++PanelCommand
+       inc <uiDirty
+       cmpb #2
+       beq PanelAnswer
+diff --git a/cctbrowse.inc b/cctbrowse.inc
+--- a/cctbrowse.inc
++++ b/cctbrowse.inc
+@@ -402,21 +402,87 @@
+       orcc #1
+       rts
+
+-; X = selected row. Only Enter asks to interrupt the current song.
++*******************************************************************************
++* Main player arrows. User state, U = data. D/X/Y and flags scratch.
++* Do no disk I/O here. The producer may still have a queue block
++* mapped. Request the same stop as Enter, then let CCT_Switch open
++* the chosen song only after the driver and mappings are quiet.
++*
++* A command-line file has no neighbours. An M3U is a packed list
++* of CR-terminated paths. Skip the CR just before the current path,
++* then walk back to the previous separator or the buffer boundary.
++* Neither direction wraps or restarts the song at an endpoint.
++*******************************************************************************
++CCT_Previous
++      tst <uiIdle
++      bne ArrowDone
++      tst <playlistFlag
++      beq ArrowFolder
++      ldx <playlistPtr
++      leay playlistBuffer,U
++      pshs Y
++      cmpx ,S
++      beq ArrowFirst
++      leax -1,X
++ArrowBack
++      cmpx ,S
++      beq ArrowFound
++      lda -1,X
++      cmpa #13
++      beq ArrowFound
++      leax -1,X
++      bra ArrowBack
++ArrowFound
++      leas 2,S
++; PRINT_LOADING_MSG increments the track number on every load.
++; Backing up two before loading makes track 3 become track 2.
++      dec <playlistCurTrack
++      dec <playlistCurTrack
++      bra ArrowList
++ArrowFirst
++      leas 2,S
++ArrowDone
++      rts
++ArrowFolder
++      leax uiPlaying,U
++      cmpx <filenamePtr
++      bne ArrowDone
++      leax FolderPrevious,U
++      tst ,X
++      beq ArrowDone
++      bra ChangePath
++CCT_NextSong
++      tst <uiIdle
++      bne ArrowDone
++      ldx <uiNext
++      beq ArrowDone
++      tst <playlistFlag
++      beq ChangePath
++ArrowList
++      stx <playlistPtr
++      bra ChangeSong
++
++; X = selected row. Enter leaves any M3U for folder playback.
+ CCT_Select
+       lbsr CCT_Join
+       lbcs BrowseProblem
+-      bsr CCT_Probe
++      lbsr CCT_Probe
+       lbcs BrowseProblem
+       leax uiCandidate,U
++ChangePath
++      clr <playlistFlag
++      clr <playlistCurTrack
+       leay uiPlaying,U
+       lbsr CCT_PathCopy
++ChangeSong
++      tst <abortFlag
++      bne ArrowDone
+       inc <uiChange
+       lda #$FF
+       sta <abortFlag
+       rts
+ *******************************************************************************
+-* Find a successor before starting the clock, never in a refill or
++* Find both neighbours before starting the clock, never in a refill or
+ * interrupt. U = player data, D/X/Y/CC scratch. Only Browse loads
+ * from uiPlaying. Its switch has retired the M3U, so playlistBuffer
+ * can hold the next CR-terminated path without another allocation.
+@@ -426,10 +492,12 @@
+ * without moving this position. No match, EOF or error leaves uiNext
+ * zero. Close our directory before returning, even after BREAK.
+ *******************************************************************************
++FolderPrevious equ playlistBuffer+129
+ CCT_FolderNext
+       leax uiPlaying,U
+       cmpx <filenamePtr
+       bne NextReturn
++      clr FolderPrevious,U
+       leax uiFolder,U
+       lda #DIR.+READ.
+       os9 I$Open
+@@ -464,13 +532,13 @@
+       lda ,Y
+       cmpa #13
+       bne NextRecord
++      lda 1,S
++      lbsr CCT_FindPrevious
++      bcs NextClose
+       inc ,S
+       bra NextRecord
+ NextTry
+-      leay uiFolder,U
+-      lbsr JoinPath
+-      bcs NextRecord
+-      lbsr CCT_Probe
++      bsr CCT_TryLeaf
+       bcs NextRecord
+       leax uiCandidate,U
+       leay playlistBuffer,U
+@@ -481,6 +549,87 @@
+       puls A
+       os9 I$Close
+ NextReturn
++      rts
++
++; X = leaf. Both directions skip the same unreadable or non-song
++; entries. Carry clear leaves the checked path in uiCandidate.
++CCT_TryLeaf
++      leay uiFolder,U
++      lbsr JoinPath
++      bcs TryReturn
++      lbra CCT_Probe
++TryReturn
++      rts
++
++*******************************************************************************
++* A = our private directory path, U = data. Run before playback in
++* user state. D/X/Y and flags scratch. Leave U and the forward scan
++* position intact. Carry set if the forward position cannot be restored.
++*
++* Opening every earlier file to find one neighbour is slow on disk.
++* SS.Pos gives X:U just after this 32-byte RBF entry. Back up two
++* records for the preceding name. Repeat only for rejected entries.
++* Save the checked path in a second 129-byte slot of the retired M3U.
++*******************************************************************************
++CCT_FindPrevious
++      pshs A
++      ldb #SS.Pos
++      os9 I$GetStt
++      bcs PreviousUnavailable
++      pshs X,U                  ; original offset above the path number
++PreviousSeek
++      tfr U,D
++      subd #2*DIR.SZ
++      bcc PreviousRead
++      cmpx #0
++      beq PreviousRestore       ; no record before the first one
++      leax -1,X
++PreviousRead
++      tfr D,U
++      lda 4,S
++      os9 I$Seek
++      ldu <uRegImage
++      bcs PreviousRestore
++      tst <abortFlag
++      bne PreviousRestore
++      lda 4,S
++      leax uiEntry,U
++      ldy #DIR.SZ
++      os9 I$Read
++      bcs PreviousRestore
++      cmpy #DIR.SZ
++      bne PreviousRestore
++      ldd ,X
++      tsta
++      beq PreviousSkip          ; deleted file
++      cmpa #$AE
++      beq PreviousSkip          ; "."
++      cmpd #$2EAE
++      beq PreviousSkip          ; ".."
++      leay playlistBuffer,U
++      lbsr CCT_Leaf
++      bsr CCT_TryLeaf
++      bcs PreviousSkip
++      leax uiCandidate,U
++      leay FolderPrevious,U
++      lbsr CCT_PathCopy
++      bra PreviousRestore
++PreviousSkip
++      lda 4,S
++      ldb #SS.Pos
++      os9 I$GetStt
++      bcc PreviousSeek
++PreviousRestore
++      puls X,U
++      lda ,S
++      os9 I$Seek
++      ldu <uRegImage
++      leas 1,S
++      rts
++PreviousUnavailable
++      ldu <uRegImage
++      leas 1,S
++      andcc #$FE                ; no seek yet, keep the forward scan
+       rts
+
+ ; The old track has stopped, its mappings and blocks are gone.
+@@ -495,10 +644,12 @@
+       lbne EXIT_CLOSE_ALL_PATHS
+       clr <abortFlag
+       clr <uiIdle
+-      clr <playlistFlag
+-      clr <playlistCurTrack
+       inc <uiQuiet
++      ldx <playlistPtr
++      tst <playlistFlag
++      bne SwitchLoad
+       leax uiPlaying,U
++SwitchLoad
+       lbra VGM_OPEN_FILE
+
+ ; Y advances in the same frame as the player. No disk operations.
+diff --git a/MULTITASKING.md b/MULTITASKING.md
+--- a/MULTITASKING.md
++++ b/MULTITASKING.md
+@@ -230,46 +230,55 @@
+ status X is now the number of ready blocks. The low byte is the state.
+ Use both modules from this build.
+
++In the main view, Left plays the previous song and Right the next.
++At an endpoint or with a standalone file, the unavailable direction
++does nothing. [CCT_Previous](cctbrowse.inc#L416) walks back one packed
++M3U entry. For a Browse selection, [CCT_FindPrevious](cctbrowse.inc#L574)
++checks earlier directory entries before the clock starts and restores
++the forward scan position. [CCT_NextSong](cctbrowse.inc#L454) uses the
++same successor as natural completion. Neither key opens files during
++the key check. Both use the normal stop, unmap and reload path.
++
+ Press B. In [CCT_Scan](cctbrowse.inc#L234) follow one directory entry
+ from RBF to the list. Up and Down move the cursor. Right or Enter
+ opens a folder, Left goes up. B returns without changing songs.
+-[CCT_MoveMark](cctbrowse.inc#L692) changes only the two marker cells.
++[CCT_MoveMark](cctbrowse.inc#L843) changes only the two marker cells.
+ A six-row view has room for five names. At the edge it scrolls the file names without touching the player.
+-Enter on a song asks [CCT_Select](cctbrowse.inc#L406) to check its
+-header before requesting a stop. [CCT_Switch](cctbrowse.inc#L489)
++Enter on a song asks [CCT_Select](cctbrowse.inc#L466) to check its
++header before requesting a stop. [CCT_Switch](cctbrowse.inc#L638)
+ reuses the loader after cleanup.
+-[CCT_FolderNext](cctbrowse.inc#L429) looks one song ahead in that folder
++[CCT_FolderNext](cctbrowse.inc#L496) finds nearby songs in that folder
+ before the clock starts. It uses its own directory path and borrows
+-the retired M3U buffer for the next name. Moving the cursor or visiting
++the retired M3U buffer for both paths. Moving the cursor or visiting
+ another folder cannot change that choice. Next appears only when there
+ is a successor. Direct file commands still play one file and M3U
+ commands follow their list. No mode switch is needed.
+ [CCT_PanelStart](cctpanel.inc#L33) resets the song counters but keeps
+ the browser's directory, first visible entry and selection. After a
+ natural end the playlist can still advance. At the end of the list
+-[CCT_IdleBrowse](cctbrowse.inc#L800) sleeps between keyboard checks.
++[CCT_IdleBrowse](cctbrowse.inc#L951) sleeps between keyboard checks.
+ The song blocks are gone and the chip is quiet. The session retains
+ its service and reusable queue until Q. Enter plays a selection,
+ B toggles the view and Q while stopped returns directly to Shell.
+
+ ## Who stops the music?
+
+-[CCT_Draw](cctpanel.inc#L277) hides the cursor with the first frame.
++[CCT_Draw](cctpanel.inc#L286) hides the cursor with the first frame.
+ At natural completion [CCT_CheckView](cct_os9.asm#L2222) looks for
+ a successor. The previous frame can stay in CoWin while the loader
+ releases the old blocks and fills the queue. The first Running update
+-writes the whole replacement in one call. [CCT_Line](cctpanel.inc#L452)
++writes the whole replacement in one call. [CCT_Line](cctpanel.inc#L461)
+ uses carriage return and trailing spaces to cover the previous text.
+ If loading fails, [CCT_LoadFailed](cct_os9.asm#L2101) restores the console
+ before the error message. This display change adds no audio buffering.
+
+-When only time changes, [CCT_Refresh](cctpanel.inc#L398) writes the
+-progress row in place. [CCT_Bar](cctpanel.inc#L555) fills the last
++When only time changes, [CCT_Refresh](cctpanel.inc#L407) writes the
++progress row in place. [CCT_Bar](cctpanel.inc#L564) fills the last
+ cell at 00:23 for a 00:24 track. The clock keeps running. If a late
+-update missed that second, [CCT_CompleteBar](cctpanel.inc#L539)
++update missed that second, [CCT_CompleteBar](cctpanel.inc#L548)
+ finishes the bar on clean completion without delaying playback. Browse confines these writes to the left pane.
+-[CCT_PanelEnd](cctpanel.inc#L249) restores the normal Shell cursor.
++[CCT_PanelEnd](cctpanel.inc#L258) restores the normal Shell cursor.
+ The three-tick yield before loading gives Shell time to wait. Only
+ Install can decide whether the parent is actually waiting.
+
+ Shell waits for the command it started. For an interactive launch,

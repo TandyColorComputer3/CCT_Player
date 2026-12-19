@@ -1,6 +1,7 @@
-# Stock EOU research checkpoint · HOLD26
+# Stock EOU research checkpoint · SKIP26
 
 The [reader startup fix](EOU-READER-207.md) remains the default build.
+Use [skip](EOU-SKIP.md) for previous and next on the main player.
 Use [hold](EOU-HOLD.md) to retain the main display between songs.
 Use [edge](EOU-EDGE.md) for folder playback and the final-second bar.
 Use [stay](EOU-STAY.md) for persistent Browse, B at the quit prompt and
@@ -16,7 +17,7 @@ The [builder](../scripts/build-eou-checkpoint.sh) creates a fresh directory
 under build and prints its name. It does not mount or edit boot media.
 
 ```sh
-out=$(sh scripts/build-eou-checkpoint.sh hold)
+out=$(sh scripts/build-eou-checkpoint.sh skip)
 echo "$out"
 os9 ident "$out/build/cctplay" "$out/build/cctsound"
 shasum -a 256 "$out/build/cctplay" "$out/build/cctsound"
@@ -28,8 +29,8 @@ The [base source](../tools/cct-eou-base) preserves the six changed files
 from local contribution 2af51fd. Its three unchanged includes come from
 the research root. No other checkout or unpublished Git object is needed.
 
-The example builds HOLD26. The following two reference outputs are for
-`handoff` (the default when no stage is given). HOLD26 hashes appear below.
+The example builds SKIP26. The following two reference outputs are for
+`handoff` (the default when no stage is given). SKIP26 hashes appear below.
 
 | Output | Bytes | OS-9 CRC | SHA-256 |
 | --- | ---: | --- | --- |
@@ -38,7 +39,7 @@ The example builds HOLD26. The following two reference outputs are for
 
 ### Interactive builds
 
-Use `hold` for the latest interactive player. The [paced driver and steady display](EOU-OPL-SPACING.md) first appeared in `panel`.
+Use `skip` for the latest interactive player. The [paced driver and steady display](EOU-OPL-SPACING.md) first appeared in `panel`.
 The earlier builds retain their original binaries.
 The [window probe](EOU-TEXT-WINDOW.md) is a standalone test.
 
@@ -57,10 +58,12 @@ The [window probe](EOU-TEXT-WINDOW.md) is a standalone test.
 | edge cctsound | 1,843 | FDC471 driver, DC1855 descriptor | Same as finish |
 | hold cctplay | 12,253 | A535DF | `6400110e06d6ce7cb258a5ce56614aca1a7aef38baef460d6a6450f7d2135f60` |
 | hold cctsound | 1,843 | FDC471 driver, DC1855 descriptor | Same as finish |
+| skip cctplay | 12,506 | 34A02C | `03078ce8794bc6358bdb21bf31ad019ff1b9a4746b07c9e41112992a2a0d243e` |
+| skip cctsound | 1,843 | FDC471 driver, DC1855 descriptor | Same as finish |
 
 ## Reading and rollback order
 
-Pass any stage name to the builder. For the previous display, build `edge`.
+Pass any stage name to the builder. For the preceding player, build `hold`.
 Always use the player and companion from the same stage. The claim
 protocol changed at `handoff` and again at `finish`.
 
@@ -82,6 +85,15 @@ protocol changed at `handoff` and again at `finish`.
 | stay | [How does Browse survive a song change or the last note?](EOU-STAY.md) |
 | edge | [How do folder order and the final second work?](EOU-EDGE.md) |
 | hold | [How does the main player stay visible during loading?](EOU-HOLD.md) |
+| skip | [How do the arrows change tracks without disturbing Browse?](EOU-SKIP.md) |
+
+## SKIP26 evidence and limits
+
+The [SKIP26 report](eou-skip-checks.txt) covers main player arrows,
+playlist and folder boundaries, retained frames, cleanup and replay.
+The original 15-key Browse schedule passed with a 2.517 second peak
+under disk load. The new main player arrows were tested separately
+without that load. Physical CoCo verification is still pending.
 
 ## HOLD26 evidence and limits
 

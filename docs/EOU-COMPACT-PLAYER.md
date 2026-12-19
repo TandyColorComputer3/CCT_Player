@@ -1,7 +1,7 @@
 # Compact cctplay and Browse
 
-For the current player with persistent Browse, folder advance and a steady
-display between tracks, see [HOLD26](EOU-HOLD.md).
+For the current player with previous and next keys, persistent Browse and
+a steady display between tracks, see [SKIP26](EOU-SKIP.md).
 The instructions below describe the earlier STEADY26 panel.
 
 This research build adds the text player to cctplay. The [handoff
