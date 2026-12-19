@@ -1,7 +1,11 @@
-# Stock EOU research checkpoint · STEADY26
+# Stock EOU research checkpoint · HOLD26
 
 The [reader startup fix](EOU-READER-207.md) remains the default build.
-Use [panel](EOU-COMPACT-PLAYER.md) for the interactive player and Browse.
+Use [hold](EOU-HOLD.md) to retain the main display between songs.
+Use [edge](EOU-EDGE.md) for folder playback and the final-second bar.
+Use [stay](EOU-STAY.md) for persistent Browse, B at the quit prompt and
+independent playback. [Finish](EOU-FINISH.md) preserves the FINISH26 pair.
+[Panel](EOU-COMPACT-PLAYER.md) preserves the STEADY26 behavior.
 The research branch keeps the earlier player at the repository root.
 Build the matched player and sound driver below to reproduce this checkpoint.
 
@@ -12,7 +16,7 @@ The [builder](../scripts/build-eou-checkpoint.sh) creates a fresh directory
 under build and prints its name. It does not mount or edit boot media.
 
 ```sh
-out=$(sh scripts/build-eou-checkpoint.sh handoff)
+out=$(sh scripts/build-eou-checkpoint.sh hold)
 echo "$out"
 os9 ident "$out/build/cctplay" "$out/build/cctsound"
 shasum -a 256 "$out/build/cctplay" "$out/build/cctsound"
@@ -24,6 +28,9 @@ The [base source](../tools/cct-eou-base) preserves the six changed files
 from local contribution 2af51fd. Its three unchanged includes come from
 the research root. No other checkout or unpublished Git object is needed.
 
+The example builds HOLD26. The following two reference outputs are for
+`handoff` (the default when no stage is given). HOLD26 hashes appear below.
+
 | Output | Bytes | OS-9 CRC | SHA-256 |
 | --- | ---: | --- | --- |
 | cctplay | 8,876 | 3D988C | `d2864e81b9e78852a03292c322e0a62afce84ca5d5bfa19d45067d6c5ed3ec6b` |
@@ -31,7 +38,7 @@ the research root. No other checkout or unpublished Git object is needed.
 
 ### Interactive builds
 
-Use `panel` for the [paced driver and steady display](EOU-OPL-SPACING.md).
+Use `hold` for the latest interactive player. The [paced driver and steady display](EOU-OPL-SPACING.md) first appeared in `panel`.
 The earlier builds retain their original binaries.
 The [window probe](EOU-TEXT-WINDOW.md) is a standalone test.
 
@@ -42,11 +49,20 @@ The [window probe](EOU-TEXT-WINDOW.md) is a standalone test.
 | panel-v1 and panel-v2 cctsound | 1,838 | CC7CF8 driver, DC1855 descriptor | `45575d244da168522337586f531c28fa7892e6ff4fa5314193884318cf7b60f9` |
 | panel cctplay | 11,529 | BA7AD3 | `49962830745b05097766082c0f0672930867f69f201a1d098c112ffb79d2d665` |
 | panel cctsound | 1,840 | 822724 driver, DC1855 descriptor | `8b9120d4525df6d3b6f3a38a9c378925db81d13d3dc12a99f1df303d3d01f7e0` |
+| finish cctplay | 11,739 | F59A49 | `70f29905dfdebd2b07ab0b91b5951d16b7c0145b1c3b39cab125d9e9b920e64a` |
+| finish cctsound | 1,843 | FDC471 driver, DC1855 descriptor | `9e1773b14acc0942c92c0c1e70050dd2cc5a8307cae683f7e17a2abbe9cce742` |
+| stay cctplay | 12,128 | CABA8E | `851a895766d37f953f824ac9698461cd93660d1dad037475982050791378ec34` |
+| stay cctsound | 1,843 | FDC471 driver, DC1855 descriptor | Same as finish |
+| edge cctplay | 12,208 | 81A33A | `44ff80d5eb4caedff0ca1d98a40e69fe9a5ac6c8438f3f52db19c79bde1a476c` |
+| edge cctsound | 1,843 | FDC471 driver, DC1855 descriptor | Same as finish |
+| hold cctplay | 12,253 | A535DF | `6400110e06d6ce7cb258a5ce56614aca1a7aef38baef460d6a6450f7d2135f60` |
+| hold cctsound | 1,843 | FDC471 driver, DC1855 descriptor | Same as finish |
 
 ## Reading and rollback order
 
-Pass any stage name to the builder. To compare the previous design,
-build launch and use both of its files together. The claim protocol changed.
+Pass any stage name to the builder. For the previous display, build `edge`.
+Always use the player and companion from the same stage. The claim
+protocol changed at `handoff` and again at `finish`.
 
 | Stage | Question and evidence |
 | --- | --- |
@@ -62,8 +78,21 @@ build launch and use both of its files together. The claim protocol changed.
 | panel-v1 | [Can I browse while a track plays?](EOU-COMPACT-PLAYER.md) |
 | panel | [Why restore the OPL delays and update only the clock area?](EOU-OPL-SPACING.md) |
 | panel-v2 | [How do we check keys during a long refill?](EOU-NAVIGATION.md) |
+| finish | [How can Shell return while the track finishes?](EOU-FINISH.md) |
+| stay | [How does Browse survive a song change or the last note?](EOU-STAY.md) |
+| edge | [How do folder order and the final second work?](EOU-EDGE.md) |
+| hold | [How does the main player stay visible during loading?](EOU-HOLD.md) |
 
-## Evidence and limits
+## HOLD26 evidence and limits
+
+The [HOLD26 report](eou-hold-checks.txt) covers the interactive player.
+MAME recorded one replacement frame after the next song started in
+each of five transitions. The 12-minute dense test matched 263,720
+register writes. Heavy disk activity still delayed startup and the
+longest of 15 navigation updates took 1.981 seconds. Physical CoCoSDC
+display, audio and restart checks remain open. No boot changes are needed.
+
+## Default handoff evidence and limits
 
 The [saved verification report](eou-handoff-checks.txt) covers the
 stock EOU MAME captures with GShell, Calculator and Calendar open.

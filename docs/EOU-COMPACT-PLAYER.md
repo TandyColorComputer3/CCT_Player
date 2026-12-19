@@ -1,5 +1,9 @@
 # Compact cctplay and Browse
 
+For the current player with persistent Browse, folder advance and a steady
+display between tracks, see [HOLD26](EOU-HOLD.md).
+The instructions below describe the earlier STEADY26 panel.
+
 This research build adds the text player to cctplay. The [handoff
 checkpoint](EOU-CHECKPOINT.md) stays the default. From the repository root run
 
@@ -41,8 +45,8 @@ requires an OS9Boot or startup change.
   playlist mode. The player checks the header first. Unsupported chip
   or decoder errors can still occur after the switch. Open M3U from
   the command line. Auto Play and Next reflect the existing playlist.
-- Q opens the quit prompt. Esc dismisses it and returns to the player.
-  Any key other than S or F also returns to the player.
+- Q opens the quit prompt. Esc may send BREAK on hardware.
+  Use B to return to the player.
 - Q then S stops the music, releases resources and returns to Shell.
 - Q then F closes the display and prints “Finishing track...”.
   **Shell waits until the current track ends.** The same foreground
@@ -50,7 +54,7 @@ requires an OS9Boot or startup change.
   still play. The player skips the next playlist entry.
 - For an immediately available prompt, launch with `&` from the start.
   Background playback leaves the keyboard alone and has no panel.
-  Transferring foreground playback to a background owner remains open.
+  The [finish build](EOU-FINISH.md) adds independent foreground playback.
 - The bar tracks score time at approximately 60 ticks per second.
   Unknown duration shows elapsed time. Narrow or short windows shorten
   fields or show one row. In one row, Browse shows the selection alone.

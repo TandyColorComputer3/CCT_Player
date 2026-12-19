@@ -1,0 +1,186 @@
+diff --git a/cct_os9.asm b/cct_os9.asm
+--- a/cct_os9.asm
++++ b/cct_os9.asm
+@@ -1051,7 +1051,7 @@
+       bra   VGM_ERROR_PRINT_RESULT
+
+ VGM_ERROR_PRINT_RESULT
+-      clr <uiQuiet
++      lbsr CCT_LoadFailed
+       ldu   <uRegImage
+       lbsr  PRINT_STR_OS9
+       lbra  EXIT_CLOSE_ALL_PATHS
+@@ -2094,9 +2094,24 @@
+ ; ------------------------------
+ ; Error output section
+ ; ------------------------------
++; A failed successor has no first frame. Give Shell its cursor back
++; before printing the error, or the final erase can wipe the message.
++; User state. Recover U from the direct page after file operations.
++; Preserve D/X/Y (error code and text pointer), flags scratch.
++CCT_LoadFailed
++      ldu   <uRegImage
++      clr   <uiQuiet
++      tst   <uiRows
++      beq   CCT_NoView
++      pshs  D,X,Y
++      lbsr  CCT_PanelEnd
++      puls  D,X,Y
++CCT_NoView
++      rts
++
+ UNKNOWN_ERROR_EXIT
+       clr <uiChange
+-      clr <uiQuiet
++      lbsr CCT_LoadFailed
+       leax  strErrorUnknown,PCR
+       lbsr  PRINT_STR_OS9
+       bra   CCT_LOAD_ERROR
+@@ -2120,7 +2135,7 @@
+       lbra  VGM_YM2149_END
+
+ READ_ERROR_EXIT
+-      clr <uiQuiet
++      lbsr CCT_LoadFailed
+       ldu   <uRegImage        ; I$Seek and I$GetStt use U for file offsets
+ 	stb  	<u8Value
+ 	lbsr 	PRINT_BYTE_HEX
+@@ -2130,7 +2145,7 @@
+       bra   CCT_LOAD_ERROR
+
+ RAM_ERROR_EXIT
+-      clr <uiQuiet
++      lbsr CCT_LoadFailed
+       leax  strErrorRam,PCR
+       lbsr  PRINT_STR_OS9
+ CCT_LOAD_ERROR
+@@ -2141,7 +2156,7 @@
+       lbra  EXIT_DEALLOCATE_RAM
+
+ FILE_ERROR_EXIT
+-      clr <uiQuiet
++      lbsr CCT_LoadFailed
+       leax  strErrorFile,PCR
+       lbsr  PRINT_STR_OS9
+       lbra  EXIT_CLOSE_ALL_PATHS
+@@ -2152,7 +2167,7 @@
+       lbra  EXIT_TO_OS9
+
+ INVALID_FILE_ERROR_EXIT
+-      clr <uiQuiet
++      lbsr CCT_LoadFailed
+       leax  strErrorFileInvalid,PCR 
+       lbsr  PRINT_STR_OS9
+       lbra  EXIT_CLOSE_ALL_PATHS
+@@ -2205,6 +2220,18 @@
+       lda   <uiReturn         ; song ended while Q was unanswered
+       sta   <uiMode
+ CCT_CheckView
++; Keep the main view across a clean handoff. uiNext is the same
++; lookahead for M3U and folder playback. The old pixels need no
++; song memory, so release the blocks normally. CCT_Panel waits for
++; Running before replacing them. Stop and final EOF restore Shell.
++      tsta
++      bne   CCT_CheckBrowse
++      tst   <abortFlag
++      bne   CCT_EndView
++      ldx   <uiNext
++      bne   CCT_KeepView
++      bra   CCT_EndView
++CCT_CheckBrowse
+       cmpa  #1
+       bne   CCT_EndView
+       tst   <uiChange
+diff --git a/cctpanel.inc b/cctpanel.inc
+--- a/cctpanel.inc
++++ b/cctpanel.inc
+@@ -38,8 +38,9 @@
+       std <uiSecond
+       std <uiNext
+       std <uiArtist
+-; An open browser belongs to this session. Retain its anchor, path,
+-; cached directory and selection while resetting the song counters.
++; The window belongs to the session. Keep its anchor and any cached
++; directory while resetting song counters. The previous frame stays
++; visible through loading and queue fill without retaining song data.
+       sta <uiIdle
+       tst <uiRows
+       bne PanelSameView
+@@ -353,9 +354,11 @@
+       beq DrawSong
+       leax IdleKeys,PCR
+       lbsr CCT_Text
+-      bra DrawSend
++      bra DrawTail
+ DrawSong
+       lbsr CCT_Now
++DrawTail
++      lbsr ListFill           ; pad the last row too, including one-line views
+ DrawSend
+       lda <uiLine
+       ldb <uiRows
+@@ -449,16 +452,22 @@
+ CCT_Line
+       tst <uiLine
+       beq LineFirst
++      tst <uiMode
++      bne LineBreak
++      lbsr ListFill
++LineBreak
+       lda #10
+       sta ,Y+
+ LineFirst
+-; Browse fills every usable cell, including trailing spaces on
+-; shorter names. A CR alone replaces each line without blanking it.
++; Main and Browse overwrite each row from column zero. Pad only
++; after the new text so a shorter title hides the old suffix without
++; first blanking the line. At most six 79-cell rows fit in uiFrame.
++; User state, U preserved. Y advances, uiCols resets, D/CC scratch.
+       lda #13
+       sta ,Y+
+       lda <uiMode
+       cmpa #1
+-      beq LineReady
++      bls LineReady
+       lda #3
+       sta ,Y+
+ LineReady
+diff --git a/MULTITASKING.md b/MULTITASKING.md
+--- a/MULTITASKING.md
++++ b/MULTITASKING.md
+@@ -222,7 +222,7 @@
+
+ Start in a foreground CoWin Shell. [CCT_Interactive](cctpanel.inc#L8)
+ checks the launch hint and console paths. The player reads keys only
+-in the interactive mode. [CCT_Panel](cctpanel.inc#L106) checks the
++in the interactive mode. [CCT_Panel](cctpanel.inc#L107) checks the
+ driver clock after a queue handoff or sleep. During a long refill,
+ [CCT_MID_BLOCK](cct_os9.asm#L1874) also checks for a key or an open
+ directory. The partial block stays private until publication. The decoder can be far
+@@ -254,13 +254,21 @@
+
+ ## Who stops the music?
+
+-[CCT_Draw](cctpanel.inc#L276) hides the cursor with the first frame.
+-When only time changes, [CCT_Refresh](cctpanel.inc#L395) writes the
+-progress row in place. [CCT_Bar](cctpanel.inc#L546) fills the last
++[CCT_Draw](cctpanel.inc#L277) hides the cursor with the first frame.
++At natural completion [CCT_CheckView](cct_os9.asm#L2222) looks for
++a successor. The previous frame can stay in CoWin while the loader
++releases the old blocks and fills the queue. The first Running update
++writes the whole replacement in one call. [CCT_Line](cctpanel.inc#L452)
++uses carriage return and trailing spaces to cover the previous text.
++If loading fails, [CCT_LoadFailed](cct_os9.asm#L2101) restores the console
++before the error message. This display change adds no audio buffering.
++
++When only time changes, [CCT_Refresh](cctpanel.inc#L398) writes the
++progress row in place. [CCT_Bar](cctpanel.inc#L555) fills the last
+ cell at 00:23 for a 00:24 track. The clock keeps running. If a late
+-update missed that second, [CCT_CompleteBar](cctpanel.inc#L530)
++update missed that second, [CCT_CompleteBar](cctpanel.inc#L539)
+ finishes the bar on clean completion without delaying playback. Browse confines these writes to the left pane.
+-[CCT_PanelEnd](cctpanel.inc#L248) restores the normal Shell cursor.
++[CCT_PanelEnd](cctpanel.inc#L249) restores the normal Shell cursor.
+ The three-tick yield before loading gives Shell time to wait. Only
+ Install can decide whether the parent is actually waiting.
+
