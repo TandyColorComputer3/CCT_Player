@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 stage=${1:-handoff}
 target=$stage
 case "$stage" in
-    panel-v1|panel-v2) target=panel ;;
+    panel-v1|panel-v2|finish) target=panel ;;
     base|207|246|bursts|gates|duration|cap|launch|handoff|panel) ;;
     *) echo "Unknown checkpoint: $stage" >&2; exit 2 ;;
 esac
@@ -19,15 +19,23 @@ if [ "$stage" != base ]; then
         [ "$target" != "$patch" ] || break
     done
 fi
-if [ "$stage" = panel ] || [ "$stage" = panel-v2 ]; then
+if [ "$target" = panel ] && [ "$stage" != panel-v1 ]; then
     git apply --no-index --directory="$out" tools/cct-eou-navigation.patch
 fi
 if [ "$target" = panel ]; then
     cp tools/cct-window.inc tools/cctpanel.inc tools/cctbrowse.inc "$out/"
 fi
-if [ "$stage" = panel ]; then
+if [ "$target" = panel ] && [ "$stage" != panel-v1 ] && [ "$stage" != panel-v2 ]; then
     git apply --no-index --directory="$out" tools/cct-eou-opl-spacing.patch
     git apply --no-index --directory="$out" tools/cct-eou-display.patch
 fi
+# Each interactive milestone builds on the previous one. Only finish
+# changes service ownership. All later displays use that same driver.
+case "$stage" in
+    finish)
+        cp tools/cctlifetime.inc "$out/"
+        git apply --no-index --directory="$out" tools/cct-eou-lifetime.patch
+        ;;
+esac
 (cd "$out" && sh build.sh)
 printf '%s\n' "$out"

@@ -1,0 +1,63 @@
+PASS life2  F handler to launcher exit 0.025 s, DIR ran with 22.495 s left, 326/520 writes and 0 publications after exit, replay and cleanup verified
+PASS load2  3 attachment attempts, 93.108 s to fill, 2085/3200 reads during playback, replay and snapshots checked
+PASS load2  F handler to launcher exit 1.426 s, DIR ran with 294.963 s left, 110632/131860 writes and 47 publications after exit, replay and cleanup verified
+PASS ui-browse  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w32-6  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w40-4  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS w32-1  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS ui-switch  [246, 13] ordered writes, expected keys, ownership and teardown
+PASS ui-finish  [520] ordered writes, expected keys, ownership and teardown
+PASS ui-panel  [194, 13] ordered writes, expected keys, ownership and teardown
+PASS invalid  [520, 13] ordered writes, expected keys, ownership and teardown
+PASS collect  0 expected 237, 9 completions, 3200 reads, restored maps
+PASS cycles  1 attachment attempts, 94.536 s to fill, 2079/3200 reads during playback, replay and snapshots checked
+PASS dense  1 attachment attempts, 92.767 s to fill, 2085/3200 reads during playback, replay and snapshots checked
+cycles  131860 ordered writes, 0 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+dense  131860 ordered writes, 0 positive gates, 0 zero waits, 0 compressed below 1 ms, 0 in one callback
+PASS double22  263720 ordered writes, 6155/6400 reads during playback, 141 refills, minimum 23 ready at publication
+  peak 51.557 ms at 90.000 s (write 33026), p95 33.381 ms, earliest -50.881 ms, max callback 2.868 ms, writes per burst → callbacks {61: 3, 86: 4, 25: 2}
+PASS cycles  1 attachment attempts, 94.536 s to fill, 2079/3200 reads during playback, replay and snapshots checked
+131860 ordered writes, minimum 22 blocks at refill
+peak 51.547 ms at 90.000 s (write 33026), p95 38.393 ms, earliest -25.461 ms, max callback 2.864 ms, writes per burst → callbacks {61: 3, 86: 4, 25: 2}
+input seconds: first five peak 0.830, all 15 median 0.465, peak 0.899
+  0.132 0.609 0.077 0.830 0.188 0.465 0.899 0.040 0.466 0.207 0.564 0.695 0.313 0.296 0.702
+frame seconds: first five peak 1.641, all 15 median 0.752, peak 1.865
+  1.056 0.675 0.358 1.641 0.230 0.853 1.865 0.318 0.855 0.249 0.728 0.752 1.351 1.333 0.744
+demo startup, OS9Boot, disks, widgets, map/IRQ/DAT/service checks passed
+Solo.vgm 24.024 seconds, 0 concurrent reads, 109 writes of 109
+Pairs.vgm 9.013 seconds, 0 concurrent reads, 1080 writes of 1080
+Dense.vgm 45.893 seconds, 0 concurrent reads, 16849 writes of 43933
+Solo.vgm 24.023 seconds, 0 concurrent reads, 109 writes of 109
+song 40.052 seconds, 0 concurrent reads, 11966 writes of 98077
+ending startup, OS9Boot, disks, widgets, map/IRQ/DAT/service checks passed
+ending/long 1.005 seconds, 0 concurrent reads, 29 writes of 29
+Replay matched 13 writes
+loop startup, OS9Boot, disks, widgets, map/IRQ/DAT/service checks passed
+loop.vgm 180.021 seconds, 0 concurrent reads, 65930 writes of 65930
+Replay matched 13 writes
+PCM at 125 seconds [722, 722]
+PCM at 149 seconds [1021, 1021]
+PCM at 178 seconds [722, 722]
+PCM at 236 seconds [722, 722]
+PCM at 244 seconds [722, 722]
+PCM at 280 seconds [6223, 6264]
+demo 115 time updates without erase or title
+demo 5 cursor hide/restore pairs
+break2 1 cursor hide/restore pairs
+cycles 204 time updates without erase or title
+cycles 2 cursor hide/restore pairs
+ui-finish 1 cursor hide/restore pairs
+ui-panel 1 cursor hide/restore pairs
+ui-browse 2 cursor hide/restore pairs
+ui-switch 2 cursor hide/restore pairs
+w32-1 2 cursor hide/restore pairs
+w32-6 2 cursor hide/restore pairs
+w40-4 2 cursor hide/restore pairs
+invalid 2 cursor hide/restore pairs
+dense 1 cursor hide/restore pairs
+collect 1 cursor hide/restore pairs
+double22 1 cursor hide/restore pairs
+break2 116 writes matched
+break2 13 writes matched
+collision 520 writes matched
+collision 13 writes matched
